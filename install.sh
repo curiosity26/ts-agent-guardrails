@@ -28,7 +28,7 @@ name=ts-guardrails
 die() { echo "install.sh: $*" >&2; exit 1; }
 say() { printf '  %-10s %s\n' "$1" "$2"; }
 
-claude=1 hook=0 copy=0 force=0 project= layers=
+claude=1 hook=0 copy=0 force=0 project='' layers=''
 while [ $# -gt 0 ]; do
   case $1 in
     --react) layers="testing typescript react" ;;
