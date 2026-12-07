@@ -1,0 +1,2139 @@
+# Code Style Guidelines
+
+Rules and guidelines for writing software that people and AI coding agents can change safely. Some of them can be enforced with compilers, linters and CI, and those should be. The rest are best kept in mind.
+
+## How This Guide Is Organized
+
+The guide is in three parts, from the most general to the most specific. Each part builds on the ones before it, so a project uses every part up to the one that describes it.
+
+| Part | Applies to | Covers |
+| --- | --- | --- |
+| [Part 1: Practices for Any Project](#part-1-practices-for-any-project) | Any software project, in any language | Automating rules, project layout, testing |
+| [Part 2: TypeScript](#part-2-typescript) | Any TypeScript project: servers, CLIs, libraries, web and native apps | Compiler settings, type safety, data boundaries, documentation, modules, testing tools, suggested lint rules |
+| [Part 3: React](#part-3-react) | React and React Native apps written in TypeScript | Components, state, hooks, component tests, suggested lint rules, React Native notes |
+
+Most rules come with a `Do` example, a `Don't` example, and the problems with the `Don't` version.
+
+## Part 1: Practices for Any Project
+
+Nothing in this part depends on a language or framework. The examples in later parts show these practices in TypeScript and React.
+
+### Automate Every Rule You Can
+
+Every rule that can be a check should be one. People and coding agents both follow a failing check far more reliably than a paragraph of prose.
+
+- Prefer the strictest tool that can express the rule: the compiler first, then a linter, then a CI script. Use prose only for what none of them can check.
+- Share the configuration between projects, for example as a shared lint config package, so new projects get all of it from day one.
+- Treat a failing check as information about the code. Fix the cause. Don't silence the check, loosen it, or skip it to get a change through.
+- When a rule has exceptions, put them in the tool's configuration, where they're visible in one place. Don't scatter disable comments through the code.
+- Requirements and suggestions are different things. In this guide, compiler settings and tests are requirements. Lint rules are suggestions, because linting is more a matter of team preference and tooling. Automate what the team has agreed to, and don't tighten a project's checks as a side effect of another change.
+
+### Project Layout
+
+The right folder structure depends on the project. Frameworks often decide part of it for you: Expo Router and the Next.js App Router, for example, turn the `app/` folder into routes. So this guide doesn't require one layout. It does require that every project **has** a layout, written down where contributors will find it, such as the README or a `docs/` page. The layout should say where each kind of code goes, so new code has an obvious home.
+
+Whatever the layout, these principles apply:
+
+- **Follow your framework's conventions first.** Where a framework dictates structure, use it, and organize the rest of the code around it.
+- **Pick one organizing principle at each level and stick to it.** Mixing technical layers (`hooks/`, `utils/`) with domain areas (`recorder/`) in the same folder makes it unclear where new code belongs.
+- **Keep code that talks to another system in one place.** API clients, native bridges and database access belong together with the types and checks for the data they exchange.
+- **Make dependencies point one way.** Decide which areas may depend on which, and enforce it with a check. Code that's shared shouldn't depend on code that's specific.
+- **Don't let catch-all folders grow.** A folder like `utils/` or `helpers/` that accepts anything soon holds unrelated code. Give shared code a home named after what it does.
+- **Don't name a folder after a platform** (`windows`, `native`, `web`, `ios`) unless it holds that platform's code.
+
+Part 2 has a [suggested layout](#suggested-layout) for TypeScript projects.
+
+### Testing
+
+Tests exist so we can change code with confidence. A good test fails when behavior breaks and keeps passing when only the implementation changes. A test that breaks during a refactor that changed no behavior is a cost, not a safety net: it slows the change down and teaches people to update tests without reading them.
+
+For the tools that apply these practices, see [Testing in TypeScript](#testing-in-typescript) and [Testing React Components](#testing-react-components).
+
+#### Describe Behavior
+
+Write tests in a behavior-driven (BDD) style, especially for user interfaces. Each test describes one behavior in the terms a user or caller would use, structured as [Given–When–Then](https://martinfowler.com/bliki/GivenWhenThen.html):
+
+- **Given** the starting state: what data exists, what's been set up.
+- **When** the action happens: what the user or caller does.
+- **Then** the outcome: what they can now see or get back.
+
+Group tests by the given and when parts, for example with nested `describe` blocks, so the test names read as sentences: "DataList, given a list with items, when the user searches, shows only matching items". Name tests after behavior, never after functions, classes or variables. Each test checks one behavior.
+
+#### Drive Tests Through User Interactions
+
+Users drive the software, so user interactions drive the tests. Act the way a user would, and assert on what the user would see.
+
+- **For a user interface**, render it, interact with it the way a user does, and assert on what's on the screen. Find elements the way users and assistive technology do, by their role and visible name, not by internal IDs or class names.
+- **For a backend**, name tests after the user action they serve ("when a user saves a playlist, it appears in their library") and exercise the endpoint that action calls, not the internals behind it.
+- **For a library or command-line tool**, the user is the caller. Call the public API or run the command, and assert on what comes back.
+- **In a full-stack application**, the same rule holds on every layer. A few end-to-end tests cover the critical journeys through the real user interface and backend together.
+- Assert on outcomes the user or caller can observe. Don't assert on internal state, private fields, or which internal functions were called.
+- Wait for asynchronous results by waiting for the outcome, never with a fixed delay.
+
+#### Test at the Edges of a Domain
+
+Test each piece of code through its edge: the public surface that the rest of the project, or the user, actually uses. Typical edges are:
+
+- a feature's entry point, such as a screen or a command, tested through user interactions,
+- a shared module that other areas of the project use, tested through its public API,
+- a client or validator at a data boundary, tested with good and bad input,
+- an API endpoint.
+
+Everything behind an edge, such as helpers, internal classes and child components, is covered through that edge. Fowler calls these [sociable tests](https://martinfowler.com/bliki/UnitTest.html): the unit under test uses its real collaborators, and only the outside world is replaced.
+
+Tests can miss the edge in two directions:
+
+- **Too low.** Testing a private helper, an internal class or a state transition directly ties the test to how the code is built today. Refactor it and the test breaks even though nothing the user sees has changed.
+- **Too high.** Testing every case end to end is slow and flaky, and a failure doesn't say where the problem is. Follow [The Practical Test Pyramid](https://martinfowler.com/articles/practical-test-pyramid.html): push each test down to the lowest edge that still exercises the behavior, keep broad end-to-end tests for the critical journeys, and don't repeat the same check at several levels.
+
+#### Don't Expose Code Just for Tests
+
+Never export a function, make a method public, or widen a module's surface just so a test can reach it. If a test seems to need direct access to something private, test it through its edge instead. If that's truly awkward, it's a design signal: the private piece is probably a separate responsibility. Move it out as a real unit with its own public role.
+
+The same goes for other test-only hooks into production code. Don't add parameters, flags, or "if running under test" branches that exist only for tests.
+
+#### Test Doubles
+
+Replace only what's outside your code's control: the network, the file system, native modules, the clock, randomness. Never mock modules you own. A test that mocks your own modules is tied to how the code is wired together, not to what it does.
+
+Fowler's [test double](https://martinfowler.com/bliki/TestDouble.html) terms make it easier to say what you need:
+
+- **Fake:** a working but simplified implementation, like a fake server or an in-memory store. Prefer fakes at boundaries.
+- **Stub:** returns canned answers, like a fixed clock time.
+- **Spy:** a stub that also records how it was called. Use it for a callback whose call *is* the behavior, like an `onSelect` handler.
+- **Mock:** checks that specific calls happened. Avoid mocks for anything else, because they test interactions instead of outcomes (see [Mocks Aren't Stubs](https://martinfowler.com/articles/mocksArentStubs.html)).
+
+For network calls, fake the network itself, never your own API client or data-access code. That way, the project's real data access, validation and error handling all run in the test.
+
+#### Keep Tests Deterministic
+
+A test that fails at random teaches everyone to ignore failures. Fowler's [Eradicating Non-Determinism in Tests](https://martinfowler.com/articles/nonDeterminism.html) covers the usual causes:
+
+- **Isolation.** Each test sets up its own state and doesn't depend on test order. Watch for state that outlives a test, like module-level caches, global variables and shared databases.
+- **Asynchrony.** Wait for a condition, never a fixed delay.
+- **Time.** Control the clock with a fake instead of reading the real time.
+- **Remote services.** Never call real services from unit or component tests. Use fakes, and check them against the real service with [contract tests](https://martinfowler.com/bliki/ContractTest.html).
+
+Fix a flaky test right away, or quarantine it with a tracked issue. Never retry until it passes.
+
+#### Coverage
+
+Use coverage to find code that has no tests, not as a target. A coverage number is easy to raise with tests that assert nothing useful. Fowler's [Test Coverage](https://martinfowler.com/bliki/TestCoverage.html) puts it plainly: what matters is that few bugs reach production and that people can change code without fear.
+
+## Part 2: TypeScript
+
+This part applies to every TypeScript project, with or without React.
+
+### Let the Compiler Guide the Work
+
+The rules in this part share one goal: wrong code should fail to compile, with an error that says what's wrong and where. That matters most when an AI agent or a new engineer changes code they don't fully know. When a change in one file breaks an assumption in another, `tsc` should report every place that needs attention, so the change can't be left half-finished.
+
+- **Run `tsc --noEmit` on the whole project after every change**, not only on the files you touched. An error in a file you didn't edit is the compiler showing you the rest of the change.
+- **Treat a type error as information.** It means the code is wrong or the design doesn't fit. Fix the cause. Never make an error go away with `any`, a cast, `!`, or a suppression comment (see [No `any`](#no-any) and [Type Guards and Narrowing](#type-guards-and-narrowing)).
+- **Prefer designs where a change causes a compile error at every place it affects.** [Discriminated unions](#discriminated-unions) with [`assertNever`](#exhaustive-switch-statements), lookup tables and guards checked with `satisfies`, and [generated boundary types](#data-boundaries) all work this way. Adding a member to `ListStatus` below is a compile error until `statusLabels` has a label for it:
+
+	```ts
+	const statusLabels = {
+		draft: 'Draft',
+		published: 'Published',
+		archived: 'Archived',
+	} as const satisfies Record<ListStatus, string>
+	```
+
+- **Give every exported function explicit parameter and return types.** When the function's body stops matching its return type, the error appears in that function, where the mistake is. With an inferred return type, the error appears in callers instead, which can be far from the cause.
+- **Name your types.** An error that mentions `SaveState` is easier to act on than one that prints an anonymous ten-line object shape. Give a name to any object type that's used in more than one place or exported.
+- **Document what the types can't say** (see [Documentation](#documentation)). The compiler doesn't print docblocks in its errors, but editors and agents show them wherever the function or type is used. Together, the error says what doesn't fit and the docblock says what was expected and why.
+
+### Compiler Settings
+
+Every project starts from these compiler options:
+
+```jsonc
+{
+	"compilerOptions": {
+		"strict": true,
+		"noUncheckedIndexedAccess": true,
+		"verbatimModuleSyntax": true,
+		"erasableSyntaxOnly": true,
+		"lib": ["ES2023", "DOM", "DOM.Iterable"]
+	}
+}
+```
+
+- `strict` turns on null checks, implicit `any` errors, and the rest of TypeScript's safety checks.
+- `noUncheckedIndexedAccess` types `items[0]` and `record[key]` as possibly `undefined`, which they are.
+- `verbatimModuleSyntax` requires `import type` for types (see [Imports](#imports)).
+- `erasableSyntaxOnly` rejects TypeScript syntax that generates runtime code, such as enums and namespaces. Code that passes it can run through type stripping in Node and modern bundlers unchanged.
+- `lib` tells TypeScript which built-ins the runtime provides, so it has to match the runtime the code actually runs on. The values above are for browsers. `ES2023` makes the non-mutating array methods like `toSorted` available (see [Immutability](#immutability)), and `DOM` covers browser APIs. A runtime without the DOM, such as Node or React Native, or one with an older JavaScript engine, needs different values or a polyfill (see [Platform Notes: React Native](#platform-notes-react-native)). Otherwise TypeScript accepts calls to methods that don't exist at runtime.
+
+### No `any`
+
+NEVER use `any`. It turns off type checking for the value and everything it touches. When a type is truly unknown, such as parsed JSON, an error in a `catch` block, or a third-party callback, use `unknown` and narrow it before use.
+
+Do:
+
+```ts
+// shared/getErrorMessage.ts
+
+/**
+ * Turns anything that was thrown into a message that can be shown or logged.
+ *
+ * Use it in `catch` blocks, where the caught value is `unknown`.
+ */
+export const getErrorMessage = (error: unknown): string => {
+	if (error instanceof Error) {
+		return error.message
+	}
+
+	return String(error)
+}
+```
+
+Don't:
+
+```ts
+// shared/getErrorMessage.ts
+
+/** Turns anything that was thrown into a message that can be shown or logged. */
+export const getErrorMessage = (error: any): string => {
+	return error.message
+}
+```
+
+Problems with this version:
+
+- `error.message` compiles for any value, so a thrown string or `null` returns `undefined` or crashes at runtime.
+
+### Type Guards and Narrowing
+
+Narrow types with checks TypeScript understands: `typeof`, `instanceof`, `in`, `Array.isArray`, and discriminant properties. When a check is reused or too complex to inline, write a type guard that returns `value is T`.
+
+Don't use `as` to tell TypeScript what a value is, and don't use the non-null assertion `!`. Both skip the check instead of making it. `as const` is the exception, since it narrows a value instead of overriding its type. To check that a value matches a type without widening it, use `satisfies`.
+
+`!` is a cast. `myMaybeVar!.attribute1` means exactly the same as `(myMaybeVar as NonNullable<typeof myMaybeVar>).attribute1`: it tells TypeScript the value isn't `null` or `undefined` without checking. If you're wrong, the code crashes at runtime on the line TypeScript said was safe. Handle the missing case instead:
+
+```ts
+// Narrow, and decide what happens when it's missing
+if (myMaybeVar === undefined) {
+	return
+}
+const value = myMaybeVar.attribute1
+
+// Or, when missing is a normal case, carry it through
+const value = myMaybeVar?.attribute1 ?? defaultValue
+
+// Or, when missing is a bug, fail loudly with a message
+if (myMaybeVar === undefined) {
+	throw new Error('Expected the selected track to be loaded')
+}
+```
+
+The same goes for every other way of overriding the checker. All of these are banned:
+
+- `value!` and `obj.prop!`: non-null assertions.
+- `value as T`, `<T>value` and `value as unknown as T`: type assertions.
+- `let value!: T` and `prop!: T` in a class: definite assignment assertions, which claim a variable is set before use without TypeScript checking.
+- `// @ts-ignore` and `// @ts-nocheck`: comments that silently switch off type errors.
+- A type guard that returns `true` without checking the shape. A guard is a promise TypeScript can't verify, so it has to actually test every field (see [Data Boundaries](#data-boundaries)).
+
+`// @ts-expect-error` is allowed, but it must say why. It's most often useful in tests, for example to check that a function rejects input its types don't allow. Unlike `@ts-ignore`, it fails to compile once the error it covers goes away, so it can't silently outlive its reason. Put the reason on the same line, after a colon:
+
+```ts
+it('throws on a save state it does not know', () => {
+	// @ts-expect-error: simulates a status from a newer server that SaveState doesn't include yet
+	expect(() => getSaveMessage({ status: 'retrying' })).toThrow('Unhandled value')
+})
+```
+
+When a library's types are wrong, fix them at one place: wrap the call in a small typed function with a guard, or correct the types with a declaration file. Don't scatter assertions through the code that uses it.
+
+Do:
+
+```ts
+// shared/isDefined.ts
+
+/**
+ * Checks that a value is neither `null` nor `undefined`.
+ *
+ * Use it with `filter` to remove missing values and narrow the array's type.
+ */
+export const isDefined = <T>(value: T | null | undefined): value is T => {
+	return value !== null && value !== undefined
+}
+```
+
+```ts
+// features/editor/getFirstTrackTitle.ts
+
+import { isDefined } from '@/shared/isDefined'
+
+import type { Track } from './types'
+
+/**
+ * Returns the title of the first track that has one, for the editor's header.
+ *
+ * @returns The title, or "Untitled" when no track has a title.
+ */
+export const getFirstTrackTitle = (tracks: readonly Track[]): string => {
+	const titles = tracks.map((track) => track.title).filter(isDefined)
+
+	return titles[0] || 'Untitled'
+}
+```
+
+When you supply a default, choose the operator by what counts as missing:
+
+- **`||`** falls back on any falsy value: `undefined`, `null`, `''`, `0`, `false` and `NaN`. Use it for strings when an empty string should get the default too, like the empty title above.
+- **`??`** falls back only on `null` and `undefined`. Use it whenever `0`, `false` or `''` is a real value. `volume || 50` turns a muted track back up to 50, while `volume ?? 50` keeps it at 0.
+
+Never use `||` for a number or a boolean.
+
+Don't:
+
+```ts
+// features/editor/getFirstTrackTitle.ts
+
+import type { Track } from './types'
+
+/**
+ * Returns the title of the first track that has one, for the editor's header.
+ *
+ * @returns The title, or "Untitled" when no track has a title.
+ */
+export const getFirstTrackTitle = (tracks: readonly Track[]): string => {
+	const titles = tracks.map((track) => track.title).filter(Boolean) as string[]
+
+	return titles[0]!
+}
+```
+
+Problems with this version:
+
+- `as string[]` claims the filter removed `null`, instead of letting a type guard prove it.
+- `titles[0]!` asserts the list isn't empty. An empty list returns `undefined` from a function typed to return `string`.
+
+### Data Boundaries
+
+A boundary is anywhere data enters the app from code TypeScript can't see: a server API, a native bridge, storage, a message from another window. TypeScript's types say nothing about that data until it's checked.
+
+- **Types come from the side that owns the data.** Generate types for data crossing a boundary from its source of truth, for example from an OpenAPI schema, GraphQL codegen, or Rust types with `ts-rs`. Never write the same type by hand on both sides, because the two copies drift apart.
+- **Every value entering the app goes through a guard** typed against the generated type. Keep the guards with the code that talks to that system, so the rest of the app only sees checked, typed data.
+- **A guard that misses a field must fail to compile.** A guard written as a list of hand-written `typeof` checks keeps compiling when a field is added to the type. Describe the fields in an object that `satisfies` a type derived from the generated one, as in the example below, so a missing or changed field is a compile error. For nested or deeply shaped data, generate the guards along with the types, for example as a schema.
+- **`unknown` is only a guard's input.** It appears as a guard's parameter, as a caught error, or briefly as the raw value on its way into a guard. Never read properties off an `unknown` value outside a guard.
+- **CI fails when generated types are stale.** A CI job regenerates them and fails if the result differs from what's committed.
+
+Do:
+
+```ts
+// api/generated/ListItem.ts
+
+// Generated from the server's OpenAPI schema. Do not edit.
+
+export type ListItem = {
+	readonly id: string
+	readonly label: string
+	readonly pinned: boolean
+}
+```
+
+```ts
+// api/FieldTypes.ts
+
+/** The name `typeof` returns for a field's type. Only strings, numbers and booleans are supported. */
+type FieldTypeOf<T> = T extends string
+	? 'string'
+	: T extends number
+		? 'number'
+		: T extends boolean
+			? 'boolean'
+			: never
+
+/**
+ * Maps every field of `T` to the name `typeof` returns for it.
+ *
+ * Use it with `satisfies` to describe the fields a guard checks, so the guard stops compiling when
+ * `T` gains or changes a field. Only works for flat types whose fields are strings, numbers or booleans.
+ */
+export type FieldTypes<T> = {
+	readonly [K in keyof T]-?: FieldTypeOf<T[K]>
+}
+```
+
+```ts
+// api/isListItem.ts
+
+import type { FieldTypes } from './FieldTypes'
+import type { ListItem } from './generated/ListItem'
+
+/** The fields `isListItem` checks. Stops compiling when it no longer matches `ListItem`. */
+const listItemFields = {
+	id: 'string',
+	label: 'string',
+	pinned: 'boolean',
+} as const satisfies FieldTypes<ListItem>
+
+/**
+ * Checks that a value from outside the app has the shape of a `ListItem`.
+ *
+ * Use it on every API response before treating the data as list items.
+ */
+export const isListItem = (value: unknown): value is ListItem => {
+	if (typeof value !== 'object' || value === null) {
+		return false
+	}
+
+	const fields: Readonly<Record<string, unknown>> = { ...value }
+
+	return Object.entries(listItemFields).every(([key, type]) => typeof fields[key] === type)
+}
+```
+
+If the server adds a `createdAt: string` field and the types are regenerated, `listItemFields` fails to compile with `Property 'createdAt' is missing`, until the guard checks it too.
+
+```ts
+// api/fetchListItems.ts
+
+import type { ListItem } from './generated/ListItem'
+import { isListItem } from './isListItem'
+
+/**
+ * Loads the items of one list from the server.
+ *
+ * @param listId - ID of the list, as the server assigned it.
+ * @throws {@link Error} if the server responds with an error status, or if the response isn't a list of items.
+ */
+export const fetchListItems = async (listId: string): Promise<readonly ListItem[]> => {
+	const response = await fetch(`/api/lists/${encodeURIComponent(listId)}/items`)
+
+	if (!response.ok) {
+		throw new Error(`Couldn't load list ${listId}: ${response.status}`)
+	}
+
+	const data: unknown = await response.json()
+
+	if (!Array.isArray(data) || !data.every(isListItem)) {
+		throw new Error(`Unexpected response for list ${listId}`)
+	}
+
+	return data
+}
+```
+
+Don't:
+
+```ts
+// api/fetchListItems.ts
+
+/** One item in a list. Written by hand to match the server's `ListItem`. */
+export type ListItem = {
+	id: string
+	label: string
+}
+
+/** Loads the items of one list from the server. */
+export const fetchListItems = async (listId: string): Promise<ListItem[]> => {
+	const response = await fetch(`/api/lists/${listId}/items`)
+	const data = await response.json()
+
+	return data as ListItem[]
+}
+```
+
+Problems with this version:
+
+- `ListItem` is a hand-written copy of a type the server owns. When the server changes it, nothing tells the client.
+- `response.json()` returns `any`, and `as ListItem[]` claims a shape that was never checked. A bad response fails later, far from the cause.
+- A failed response is never checked, so an error body is returned as if it were a list.
+
+### Immutability
+
+Prefer immutable data wherever possible:
+
+- Use `const`. Use `let` only when a variable is reassigned.
+- Mark object properties `readonly` and arrays `readonly T[]`, in props, function parameters, and return types.
+- Use `as const` for fixed values like lookup tables and option lists.
+- Create new objects and arrays instead of changing existing ones: spread to update, and use the non-mutating array methods `toSorted`, `toReversed`, `toSpliced`, and `with` instead of `sort`, `reverse`, `splice`, and index assignment.
+
+Do:
+
+```ts
+// features/settings/addTag.ts
+
+import type { Settings } from './types'
+
+/**
+ * Adds a tag to the settings and keeps the tags sorted.
+ *
+ * @returns New settings. The settings passed in aren't changed.
+ */
+export const addTag = (settings: Settings, tag: string): Settings => {
+	return {
+		...settings,
+		tags: [...settings.tags, tag].toSorted(),
+	}
+}
+```
+
+Don't:
+
+```ts
+// features/settings/addTag.ts
+
+import type { Settings } from './types'
+
+/** Adds a tag to the settings and keeps the tags sorted. */
+export const addTag = (settings: Settings, tag: string): Settings => {
+	settings.tags.push(tag)
+	settings.tags.sort()
+
+	return settings
+}
+```
+
+Problems with this version:
+
+- Changes the caller's object in place, so any other code holding `settings` sees it change underneath it. Code that detects changes by comparing references, as React does, misses the update.
+- Only compiles because `Settings` doesn't mark `tags` as `readonly string[]`.
+
+### Enums
+
+Don't use `enum`. Enums are one of the few TypeScript features that generate runtime code, so they don't work with `erasableSyntaxOnly` or type stripping. Numeric enums also accept numbers that aren't members, and string enums won't accept the matching string literal. Use an `as const` object and derive a union type from it instead. When no runtime object is needed, a plain union type is enough.
+
+Do:
+
+```ts
+// features/lists/ListStatus.ts
+
+/** The states a list can be in. Use these members instead of writing the strings by hand. */
+export const ListStatus = {
+	Draft: 'draft',
+	Published: 'published',
+	Archived: 'archived',
+} as const
+
+/** A list's state: one of the values of the `ListStatus` object. */
+export type ListStatus = (typeof ListStatus)[keyof typeof ListStatus]
+```
+
+```ts
+const setStatus = (status: ListStatus): void => {
+	// ...
+}
+
+setStatus(ListStatus.Published)
+setStatus('published')
+```
+
+Don't:
+
+```ts
+// features/lists/ListStatus.ts
+
+/** The states a list can be in. */
+export enum ListStatus {
+	Draft = 'draft',
+	Published = 'published',
+	Archived = 'archived',
+}
+```
+
+Problems with this version:
+
+- Generates a runtime object, so it fails under `erasableSyntaxOnly` and type stripping.
+- `setStatus('published')` is a type error, even though the value is identical.
+
+### Discriminated Unions
+
+Model state that can be in one of several shapes as a union with a shared literal property, usually `status` or `type`. Each member carries only the data that exists in that state. Separate boolean flags and optional fields allow combinations that can't happen, like saving and failed at once.
+
+Do:
+
+```ts
+// features/editor/SaveState.ts
+
+/**
+ * Where a document is in the process of being saved.
+ *
+ * Read it with a `switch` on `status`.
+ */
+export type SaveState =
+	/** Nothing has changed since the last save. */
+	| { readonly status: 'idle' }
+	/** A save is in progress. */
+	| { readonly status: 'saving' }
+	/** The last save succeeded. */
+	| { readonly status: 'saved'; readonly savedAt: Date }
+	/** The last save failed. `error` says why. */
+	| { readonly status: 'failed'; readonly error: Error }
+```
+
+Don't:
+
+```ts
+// features/editor/SaveState.ts
+
+/** Where a document is in the process of being saved. */
+export type SaveState = {
+	readonly isSaving: boolean
+	readonly isSaved: boolean
+	readonly savedAt?: Date
+	readonly error?: Error
+}
+```
+
+Problems with this version:
+
+- Allows impossible states, like `isSaving` and `isSaved` both `true`, or an `error` alongside `isSaved`.
+- `savedAt` and `error` are optional everywhere, so every use needs a check even when the state guarantees the value.
+
+### Exhaustive Switch Statements
+
+Every `switch` on a union type handles every member, and ends with a `default` case that calls `assertNever`. Inside `default`, TypeScript has narrowed the value to `never` if every member was handled. If a member is missing, or one is added to the union later, the value is no longer `never` and the call becomes a compile error at that `switch`. If an unexpected value gets past the types at runtime, for example from an API response, `assertNever` throws instead of letting the `switch` fall through silently.
+
+In projects that lint with `typescript-eslint`, its `switch-exhaustiveness-check` rule reports the same missing cases, so the editor flags them before the compiler runs.
+
+Do:
+
+```ts
+// shared/assertNever.ts
+
+/**
+ * Fails when a `switch` reaches a case its union type doesn't know about.
+ *
+ * Call it in the `default` case of every `switch` on a union. If a member is added to the union
+ * later, the call stops compiling until the `switch` handles the new member.
+ *
+ * @param value - The value the `switch` didn't handle.
+ * @throws {@link TypeError} always, with the unhandled value in the message.
+ */
+export const assertNever = (value: never): never => {
+	throw new TypeError(`Unhandled value: ${JSON.stringify(value)}`)
+}
+```
+
+```ts
+// features/editor/getSaveMessage.ts
+
+import { assertNever } from '@/shared/assertNever'
+
+import type { SaveState } from './SaveState'
+
+/**
+ * Describes a save state in words, for the status line under the editor.
+ *
+ * @returns The message to show. Empty when there's nothing to report.
+ */
+export const getSaveMessage = (state: SaveState): string => {
+	switch (state.status) {
+		case 'idle':
+			return ''
+		case 'saving':
+			return 'Saving…'
+		case 'saved':
+			return `Saved at ${state.savedAt.toLocaleTimeString()}`
+		case 'failed':
+			return `Couldn't save: ${state.error.message}`
+		default:
+			return assertNever(state)
+	}
+}
+```
+
+If a `'retrying'` member is later added to `SaveState`, `assertNever(state)` fails to compile with `Argument of type '{ readonly status: "retrying" }' is not assignable to parameter of type 'never'`, pointing straight at the `switch` that needs a new case.
+
+Don't:
+
+```ts
+// features/editor/getSaveMessage.ts
+
+import type { SaveState } from './SaveState'
+
+/**
+ * Describes a save state in words, for the status line under the editor.
+ *
+ * @returns The message to show. Empty when there's nothing to report.
+ */
+export const getSaveMessage = (state: SaveState): string => {
+	switch (state.status) {
+		case 'saving':
+			return 'Saving…'
+		case 'saved':
+			return `Saved at ${state.savedAt.toLocaleTimeString()}`
+		case 'failed':
+			return `Couldn't save: ${state.error.message}`
+		default:
+			return ''
+	}
+}
+```
+
+Problems with this version:
+
+- The `default` case quietly handles `'idle'` and any member added in the future. A new state shows an empty message instead of causing a compile error.
+
+### Types over Interfaces
+
+Use `type` for all type definitions. Types cover everything interfaces can do in this codebase, as well as unions and mapped types, which interfaces can't express. Interfaces also merge silently when two declarations share a name, which can change a type from far away.
+
+The exception is a file whose format a tool dictates, such as a React Native codegen spec, which must use `interface` (see [Platform Notes: React Native](#platform-notes-react-native)).
+
+### Functions
+
+Arrow functions are the default, for components and everything else. Arrow functions support generics, so generics alone aren't a reason to switch. In `.tsx` files, write the type parameter as `<T,>` so it isn't read as JSX (see [Generic Components](#generic-components)).
+
+Use a traditional `function` declaration when an arrow function can't express the signature cleanly:
+
+- **Overloads.** Overload signatures are declared as a list of `function` signatures above one implementation.
+- **Assertion functions.** A function returning `asserts value is T` must have an explicitly typed name to be called. A `function` declaration has one automatically, while an arrow function needs a separate type annotation on its variable.
+
+Do:
+
+```ts
+// shared/formatDate.ts
+
+/**
+ * Formats a date for display, in the user's locale.
+ *
+ * @returns The formatted date, or `null` when there is no date.
+ */
+export function formatDate(value: Date): string
+export function formatDate(value: Date | null): string | null
+export function formatDate(value: Date | null): string | null {
+	return value === null ? null : value.toLocaleDateString()
+}
+```
+
+```ts
+// api/assertIsListItem.ts
+
+import type { ListItem } from './generated/ListItem'
+import { isListItem } from './isListItem'
+
+/**
+ * Stops with an error unless a value has the shape of a `ListItem`.
+ *
+ * Use it where a wrong value is a bug. To branch on the result instead, use `isListItem`.
+ *
+ * @throws {@link Error} if the value isn't a list item.
+ */
+export function assertIsListItem(value: unknown): asserts value is ListItem {
+	if (!isListItem(value)) {
+		throw new Error('Expected a list item')
+	}
+}
+```
+
+Don't:
+
+```ts
+// shared/formatDate.ts
+
+/**
+ * Formats a date for display, in the user's locale.
+ *
+ * @returns The formatted date, or `null` when there is no date.
+ */
+export const formatDate = (value: Date | null): string | null => {
+	return value === null ? null : value.toLocaleDateString()
+}
+
+const label = formatDate(new Date())!.toUpperCase()
+```
+
+Problems with this version:
+
+- Without overloads, passing a `Date` still returns `string | null`, so callers need a `!` or an extra check for a value that can't be `null`.
+
+### Documentation
+
+Types say what shape a value has. They can't say what it's for, when to use it, or what goes wrong. Docblocks carry that context. Editors and AI agents show a docblock wherever the function or type is used, so the context is there at the moment someone is about to use it wrongly.
+
+Write docblocks as `/** ... */` comments in [TSDoc](https://tsdoc.org) syntax, directly above the declaration.
+
+**What needs a docblock:**
+
+- Every exported function, including hooks and components.
+- Every exported type, and every property on it whose name and type don't tell the whole story.
+- Every exported constant that isn't self-explanatory.
+- Unexported functions and types when their purpose or their limits aren't obvious from the code.
+
+**A function's docblock says:**
+
+- What the function does, in one sentence, from the caller's point of view.
+- What it's meant to be used for, and when to use something else instead.
+- `@param` for a parameter that needs more than its name and type: units, allowed ranges, what `null` means, whether the function keeps or changes the value.
+- `@returns` when the return value needs explaining, for example whether it's a new object or the one that was passed in.
+- `@throws` for every error the function can throw on purpose, and the condition that causes it. Callers can't see thrown errors in the type, so this is the only place they learn about them.
+- `@example` when the call isn't obvious.
+- `@deprecated` with the replacement, when the function shouldn't be used in new code. Editors strike through deprecated names, and a lint rule can report every use (see [Suggested Lint Rules for TypeScript](#suggested-lint-rules-for-typescript)).
+
+**A type's docblock says:**
+
+- What the type represents.
+- Where its values come from, and how to get one.
+- Where to use it, and where not to. If a similar type exists, say which one to use when.
+
+**A property's docblock says** what the type can't: units, ranges, formats, what an empty or `null` value means, and which other properties it depends on. For a [discriminated union](#discriminated-unions), document each member with when that state occurs.
+
+**Keep docblocks worth reading:**
+
+- Don't restate the name. `/** Gets the user. */` above `getUser` adds nothing. If there's truly nothing to add for a property, leave it without one.
+- Don't repeat types. TypeScript already has them, and a copy in a comment goes stale. Write `@param fromIndex - Current position`, never `@param {number} fromIndex`.
+- Explain why and when, not how. The code already says how.
+- Update the docblock in the same change as the code. A wrong docblock is worse than none, because people and agents trust it.
+
+Do:
+
+```ts
+// features/playlists/Playlist.ts
+
+import type { Track } from './Track'
+
+/**
+ * A user's playlist as the editor works with it.
+ *
+ * Build one from an API response with `toPlaylist`. Don't send this type back to the server: use
+ * `PlaylistUpdate`, which leaves out the fields the server owns.
+ */
+export type Playlist = {
+	/** Assigned by the server. Never changes for the life of the playlist. */
+	readonly id: string
+	/** Name shown to the user. May be empty, in which case the UI shows "Untitled". */
+	readonly name: string
+	/** Tracks in play order. */
+	readonly tracks: readonly Track[]
+	/** Total length of all tracks, in whole seconds. */
+	readonly durationSeconds: number
+	/** When the playlist was last burned to a disc, or `null` if it never has been. */
+	readonly lastBurnedAt: Date | null
+}
+```
+
+```ts
+// features/playlists/moveTrack.ts
+
+import type { Playlist } from './Playlist'
+
+/**
+ * Moves one track to a new position in a playlist.
+ *
+ * Use this for drag-and-drop reordering in the editor. It doesn't save anything: pass the result
+ * to `savePlaylist` when the user is done.
+ *
+ * @param fromIndex - Current position of the track, counting from 0.
+ * @param toIndex - Position the track should end up in, counting from 0.
+ * @returns A new playlist. The one passed in isn't changed.
+ * @throws {@link RangeError} if either index is outside the playlist's tracks.
+ *
+ * @example
+ * const reordered = moveTrack(playlist, 0, 2)
+ */
+export const moveTrack = (playlist: Playlist, fromIndex: number, toIndex: number): Playlist => {
+	const track = playlist.tracks[fromIndex]
+
+	if (track === undefined) {
+		throw new RangeError(`No track at position ${fromIndex}`)
+	}
+
+	if (toIndex < 0 || toIndex >= playlist.tracks.length) {
+		throw new RangeError(`Can't move a track to position ${toIndex}`)
+	}
+
+	return {
+		...playlist,
+		tracks: playlist.tracks.toSpliced(fromIndex, 1).toSpliced(toIndex, 0, track),
+	}
+}
+```
+
+Don't:
+
+```ts
+// features/playlists/moveTrack.ts
+
+import type { Playlist } from './Playlist'
+
+/**
+ * Move track.
+ *
+ * @param {Playlist} playlist - the playlist
+ * @param {number} fromIndex - the from index
+ * @param {number} toIndex - the to index
+ * @returns {Playlist} the playlist
+ */
+export const moveTrack = (playlist: Playlist, fromIndex: number, toIndex: number): Playlist => {
+	// ...
+}
+```
+
+Problems with this version:
+
+- The description and the `@param` lines only restate the names, so they tell the reader nothing new.
+- The types are repeated in braces, where they can drift from the real signature.
+- It doesn't say what the function is for, that it returns a new playlist, or that it throws a `RangeError`. A caller finds out about the error at runtime.
+
+### Suggested Layout
+
+For projects where the framework doesn't decide the [project layout](#project-layout), organizing by feature works well. Everything one feature needs (its data access, logic and user interface) lives together, so a change to the feature stays in one folder. The examples in this guide use this layout, with the `@/` import alias pointing at `src`.
+
+```
+src/
+  app/          entry points: routes, screens, windows, commands
+  features/
+    editor/
+    lists/
+      ListStatus.ts
+  shared/       code no single feature owns
+  api/          code that talks to the server: client, generated types, guards
+```
+
+- **`app/`** holds entry points such as routes, screens, windows and commands, and wires features together. It has no feature logic of its own.
+- **`features/<feature>/`** holds everything one feature owns.
+- **`shared/`** holds code that no single feature owns, like `assertNever` and `formatDate`. When a second feature needs something from a feature folder, move it here instead of importing across features.
+- **`api/`** holds the code that talks to the server (see [Data Boundaries](#data-boundaries)). Name this folder after the system it talks to, for example `bridge/` for a native module or `db/` for a database, and add one for each system.
+
+Imports point one way: `app` → `features` → `shared` → `api`. Features don't import from each other.
+
+In an Expo Router or Next.js app, `app/` holds the framework's route files instead, and the rest of the layout can stay the same. React projects add two more folders (see [Layout Additions for React](#layout-additions-for-react)).
+
+### Modules
+
+#### Exports
+
+Only one exported function, component or class per file, along with the types that belong to it. NEVER use default exports. ALWAYS use named exports.
+
+Helpers that are only used by that export stay in the file, unexported. A helper used by several files goes in its own file, named after the function (e.g. `formatName.ts`). Never export a helper just so a test can reach it (see [Don't Expose Code Just for Tests](#dont-expose-code-just-for-tests)).
+
+Exceptions:
+
+- **Barrel `index.ts` files** re-export, which is their whole job.
+- **Generated files** follow whatever their generator produces. Don't edit them by hand.
+- **Files whose format a tool dictates**, such as framework config files that need `export default`, or React Native codegen specs (see [Platform Notes: React Native](#platform-notes-react-native)).
+
+Exclude generated and tool-dictated files from the matching lint rules in the lint config, so the exceptions are explicit in one place rather than scattered as disable comments.
+
+Do:
+
+```ts
+// shared/formatTrackLength.ts
+
+const padTwoDigits = (value: number): string => {
+	return String(value).padStart(2, '0')
+}
+
+/**
+ * Formats a track's length as minutes and seconds, like `3:07`.
+ *
+ * @param totalSeconds - Length in whole seconds. Must not be negative.
+ */
+export const formatTrackLength = (totalSeconds: number): string => {
+	const minutes = Math.floor(totalSeconds / 60)
+	const seconds = totalSeconds % 60
+
+	return `${minutes}:${padTwoDigits(seconds)}`
+}
+```
+
+Don't:
+
+```ts
+// shared/formatTrackLength.ts
+
+/** Pads a number to two digits with a leading zero. */
+export const padTwoDigits = (value: number): string => {
+	return String(value).padStart(2, '0')
+}
+
+/**
+ * Formats a track's length as minutes and seconds, like `3:07`.
+ *
+ * @param totalSeconds - Length in whole seconds. Must not be negative.
+ */
+const formatTrackLength = (totalSeconds: number): string => {
+	const minutes = Math.floor(totalSeconds / 60)
+	const seconds = totalSeconds % 60
+
+	return `${minutes}:${padTwoDigits(seconds)}`
+}
+
+export default formatTrackLength
+```
+
+Problems with this version:
+
+- Exports a helper alongside the function. If other files need `padTwoDigits`, it belongs in its own file.
+- Uses a default export, so every importing file can give the function a different name, and renaming it doesn't update them.
+
+#### Imports
+
+- Group imports in this order, with a blank line between groups: packages, then `@/` project imports, then relative imports from the same folder.
+- Files in the same folder import each other, and files in folders inside it, with relative `./` paths. Anything outside the folder uses an `@/` absolute import. Never reach out of a folder with `../`. Since no import climbs out of its folder, moving a folder never breaks its internal imports, and the outside imports that point to it can be rewritten mechanically.
+- `@/` imports also have to follow the import direction of the project's layout (see [Suggested Layout](#suggested-layout)).
+- Leave off file extensions: `'./toCsvRow'`, not `'./toCsvRow.ts'`. The exception is a project that runs its TypeScript files directly through Node's type stripping, where relative imports need the `.ts` extension. Then use the extension everywhere.
+- Import types with `import type`, or mark them inline with `type` when mixed with values.
+
+Do:
+
+```ts
+// features/lists/exportList.ts
+
+import { type PathLike, writeFileSync } from 'node:fs'
+
+import type { ListItem } from '@/api/generated/ListItem'
+import { formatDate } from '@/shared/formatDate'
+
+import { toCsvRow } from './toCsvRow'
+```
+
+Don't:
+
+```ts
+// features/lists/exportList.ts
+
+import { toCsvRow } from '@/features/lists/toCsvRow'
+import { PathLike, writeFileSync } from 'node:fs'
+import { formatDate } from '../../shared/formatDate'
+import type { ListItem } from '@/api/generated/ListItem.ts'
+```
+
+Problems with this version:
+
+- Packages, project imports, and relative imports are mixed together with no grouping.
+- A file in the same folder is imported with `@/`, while a file outside the folder is reached with `../`.
+- An import includes the file extension.
+- `PathLike` is a type, but it's imported as a value, which fails when `verbatimModuleSyntax` is enabled.
+
+#### File Names
+
+A file is named after the thing it exports, with the same spelling and casing: `formatTrackLength.ts` exports `formatTrackLength`, and `MyComponent.tsx` exports `MyComponent`. Anyone looking for a function can then find it by file name.
+
+Types that are shared within a folder go in that folder's `types.ts`. Name a file after a type, like `SaveState.ts` or `ListStatus.ts`, only when that type and its related values are the file's whole subject.
+
+### Testing in TypeScript
+
+These are the TypeScript tools and conventions for the practices in [Testing](#testing).
+
+- Put a test next to the file it tests, named after it with `.test` added: `fetchListItems.test.ts` for `fetchListItems.ts`.
+- Keep end-to-end tests in their own folder, since they test the whole app rather than one file. Playwright is a good default for web apps.
+- Test code follows the rest of this guide, apart from what testing tools require.
+- Never mock a module the project owns, such as `vi.mock('./getListItems')`.
+- Use `// @ts-expect-error` with a reason to check that code rejects input its types don't allow (see [Type Guards and Narrowing](#type-guards-and-narrowing)).
+- Control time with the test runner's fake timers, for example `vi.useFakeTimers()`.
+
+To fake the network, there are two good options:
+
+- **Mock Service Worker (MSW)** intercepts requests and answers them with route handlers. It works with any test runner, in Node and in the browser, and the same handlers can serve fake data during development. The example in [Testing React Components](#testing-react-components) uses it.
+- **[`vitest-fetch-mock`](https://www.npmjs.com/package/vitest-fetch-mock)** replaces the global `fetch` in Vitest projects, which makes it a good fit for Vite apps. Setup is lighter than MSW's. Reset it after each test so one test's responses can't leak into the next. `mockResponse` answers every request, while `mockIf` fakes only matching requests and lets the rest through to the real network, so prefer `mockResponse` unless you're deliberately letting some requests through.
+
+Do:
+
+```ts
+// vitest.setup.ts
+
+import { vi } from 'vitest'
+import createFetchMock from 'vitest-fetch-mock'
+
+const fetchMocker = createFetchMock(vi)
+
+fetchMocker.enableMocks()
+```
+
+```ts
+// api/fetchListItems.test.ts
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { fetchListItems } from './fetchListItems'
+
+afterEach(() => {
+	fetchMock.resetMocks()
+})
+
+describe('fetchListItems', () => {
+	describe('given the server returns list items', () => {
+		it('returns the items', async () => {
+			const items = [{ id: '1', label: 'Banana', pinned: false }]
+			fetchMock.mockResponse(JSON.stringify(items))
+
+			await expect(fetchListItems('fruit')).resolves.toEqual(items)
+		})
+	})
+
+	describe('given the server returns an item that is missing a field', () => {
+		it('rejects instead of returning unchecked data', async () => {
+			fetchMock.mockResponse(JSON.stringify([{ id: '1', label: 'Banana' }]))
+
+			await expect(fetchListItems('fruit')).rejects.toThrow('Unexpected response for list fruit')
+		})
+	})
+
+	describe('given the server fails', () => {
+		it('rejects with the status', async () => {
+			fetchMock.mockResponse('', { status: 500 })
+
+			await expect(fetchListItems('fruit')).rejects.toThrow("Couldn't load list fruit: 500")
+		})
+	})
+})
+```
+
+Don't:
+
+```ts
+// api/fetchListItems.test.ts
+
+import { describe, expect, it, vi } from 'vitest'
+
+import { fetchListItems } from './fetchListItems'
+import { isListItem } from './isListItem'
+
+vi.mock('./isListItem', () => ({
+	isListItem: vi.fn(() => true),
+}))
+
+describe('fetchListItems', () => {
+	it('works', async () => {
+		globalThis.fetch = vi.fn(() => Promise.resolve(new Response('[{}]')))
+
+		await fetchListItems('fruit')
+
+		expect(isListItem).toHaveBeenCalled()
+	})
+})
+```
+
+Problems with this version:
+
+- It mocks `isListItem`, a module the project owns, so the real guard never runs. The test passes with data that should be rejected.
+- It checks that a function was called, not what the caller gets back.
+- It replaces the global `fetch` by hand and never restores it, so the fake leaks into every test that runs after it.
+- The test name "works" describes nothing.
+
+### Suggested Lint Rules for TypeScript
+
+Linting is more a matter of preference than compiler settings are. The compiler options and the rules in the rest of this part are requirements. The lint rules in this section are suggestions. Each one catches a violation of this guide automatically, and each team adopts the ones that fit its codebase. A team can reasonably leave some out, especially the custom rules at the end.
+
+A few things to keep in mind:
+
+- **This guide isn't the source of truth for a lint config.** It names rules and says what each one is for. Keep the config itself, and any custom rules, in their own package with their own versions, so projects can install and upgrade them on their own schedule.
+- **Rule names and options change between versions.** The names below are for ESLint with `typescript-eslint` 8. ESLint 8 and earlier use `.eslintrc` files, ESLint 9 and later use flat config, and plugins rename and retire rules between major versions. Check each rule against the versions the project uses.
+- **Other linters work too.** A project that uses Biome or Oxlint can apply whichever of its rules cover the same ground.
+- **Changing a project's lint setup is its own change.** Don't add or tighten rules as part of an unrelated change. Agree on it with the team first.
+
+A good starting point is the `typescript-eslint` `strict-type-checked` config. Its `no-unsafe-*` rules catch `any` leaking in from untyped sources like `response.json()`. On top of that, these rules cover parts of this guide:
+
+Type safety:
+
+- `@typescript-eslint/no-explicit-any`: no `any` (see [No `any`](#no-any)).
+- `@typescript-eslint/no-non-null-assertion` and `@typescript-eslint/consistent-type-assertions` with `assertionStyle: 'never'`: no `!` and no `as` or `<T>` casts, while still allowing `as const` (see [Type Guards and Narrowing](#type-guards-and-narrowing)).
+- `@typescript-eslint/ban-ts-comment` with `ts-ignore` and `ts-nocheck` set to `true`, and `ts-expect-error` set to `'allow-with-description'`: no `@ts-ignore` or `@ts-nocheck`, and every `@ts-expect-error` gives a reason. Set `minimumDescriptionLength` to about 10, so a reason like "fix" doesn't pass.
+- `no-restricted-syntax` with the selectors `VariableDeclarator[definite=true]` and `PropertyDefinition[definite=true]`: no definite assignment assertions (`let value!: T`).
+- `@typescript-eslint/prefer-nullish-coalescing` with `ignorePrimitives: { string: true }`: `??` instead of `||` for defaults, except for strings, where `||` is allowed (see [Type Guards and Narrowing](#type-guards-and-narrowing)).
+- `@typescript-eslint/explicit-module-boundary-types`: explicit parameter and return types on exported functions (see [Let the Compiler Guide the Work](#let-the-compiler-guide-the-work)).
+- `prefer-const`: no `let` unless the variable is reassigned (see [Immutability](#immutability)).
+- `no-restricted-syntax` with the `TSEnumDeclaration` selector: no enums (see [Enums](#enums)).
+- `@typescript-eslint/switch-exhaustiveness-check`: every case of a union is handled (see [Exhaustive Switch Statements](#exhaustive-switch-statements)).
+- `@typescript-eslint/consistent-type-definitions` set to `type`: no interfaces (see [Types over Interfaces](#types-over-interfaces)).
+
+Documentation (see [Documentation](#documentation)):
+
+- `jsdoc/require-jsdoc` from `eslint-plugin-jsdoc`, with `publicOnly: true` and `contexts` that include `TSTypeAliasDeclaration` and exported arrow functions: every exported function and type has a docblock.
+- `jsdoc/require-description`: a docblock has a description, not only tags.
+- `jsdoc/require-throws`: a function with a `throw` statement has a `@throws` tag. It only sees `throw` statements in the function's own body, so errors thrown by the functions it calls still need documenting by hand.
+- `jsdoc/no-types`: no types repeated in `@param` and `@returns`.
+- `jsdoc/informative-docs`: a description can't just restate the name.
+- `tsdoc/syntax` from `eslint-plugin-tsdoc`: docblocks are valid TSDoc.
+- `@typescript-eslint/no-deprecated`: no use of anything marked `@deprecated`.
+
+Modules:
+
+- `import/no-default-export`: named exports only (see [Exports](#exports)).
+- `import/order` with groups for packages, `@/` imports and relative imports: import grouping (see [Imports](#imports)).
+- `no-restricted-imports` with the pattern `../*`: no imports that reach out of a folder (see [Imports](#imports)).
+- `import/no-restricted-paths` zones, or `eslint-plugin-boundaries`: imports only point one way between the areas of the project's layout (see [Suggested Layout](#suggested-layout)).
+- `@typescript-eslint/consistent-type-imports`: `import type` for type-only imports (see [Imports](#imports)).
+
+Generated files and files whose format a tool dictates are excluded from these rules in the lint config (see [Exports](#exports)).
+
+Some rules in this guide have no off-the-shelf lint rule. A team that wants them enforced can write small custom ESLint rules or CI scripts. These are the most optional of all:
+
+| Rule | How to enforce it |
+| --- | --- |
+| `unknown` only as a guard's parameter or a caught error (see [Data Boundaries](#data-boundaries)) | Custom lint rule |
+| A file is named after its export (see [File Names](#file-names)) | Custom lint rule. `eslint-plugin-check-file` can enforce the casing but not the match |
+| Generated boundary types are current (see [Data Boundaries](#data-boundaries)) | CI job that regenerates them and fails on a diff |
+| No exports used only by tests (see [Don't Expose Code Just for Tests](#dont-expose-code-just-for-tests)) | `knip --production`, which ignores test files and so reports exports that only tests use |
+
+## Part 3: React
+
+This part applies to React and React Native apps written in TypeScript. Everything in Parts 1 and 2 applies as well.
+
+### Layout Additions for React
+
+React projects add two folders to the [suggested layout](#suggested-layout):
+
+```
+src/
+  app/
+  features/
+    lists/
+      DataList/
+  components/   common components used across the app
+  hooks/        general-purpose hooks used across the app
+  shared/
+  api/
+```
+
+- **`components/`** holds common components that aren't tied to a feature, like buttons, layout primitives, and generic components like `ItemList`. A component that belongs to one feature stays in that feature.
+- **`hooks/`** holds hooks that are general purpose or used across the whole app, like `useDebounce` or `useMediaQuery`. A hook that belongs to one feature stays in that feature.
+
+Both sit in the same layer as `shared/`, so imports point one way: `app` → `features` → `components`, `hooks` and `shared` → `api`. `components`, `hooks` and `shared` can import from each other, but never from a feature. When a second feature needs something from a feature folder, move it to `components/`, `hooks/` or `shared/`, depending on what it is, instead of importing across features.
+
+### Component Files
+
+Components follow the same module rules as any other TypeScript code (see [Modules](#modules)): one exported component per file, named exports only, and a file named after its component. The component's `Props` type is exported from the same file.
+
+In the case of more complex components where there are multiple files in the domain, a folder can group the files together, but the folder name should be the same as the name of the entry component. Child components used only by that component live in its folder too (see [Decomposition](#decomposition)).
+
+Do:
+
+- MyComponent
+  + MyChildComponent.tsx
+  + MyComponent.tsx
+  - index.ts
+
+```tsx
+// MyComponent/MyChildComponent.tsx
+
+import type { FC } from 'react'
+
+/** What a parent passes to `MyChildComponent`. */
+export type MyChildComponentProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. Used only by its parent component. */
+export const MyChildComponent: FC<MyChildComponentProps> = ({ name }) => {
+	return <div>{name}</div>
+}
+```
+
+```tsx
+// MyComponent/MyComponent.tsx
+
+import type { FC } from 'react'
+
+import { MyChildComponent } from './MyChildComponent'
+
+/** What a parent passes to `MyComponent`. */
+export type MyComponentProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. */
+export const MyComponent: FC<MyComponentProps> = ({ name }) => {
+	return <MyChildComponent name={name} />
+}
+```
+
+```ts
+// MyComponent/index.ts
+
+export { MyComponent, type MyComponentProps } from './MyComponent'
+```
+
+Don't:
+
+- MyComponent
+  + MyChildComponent.tsx
+  + MyBadComponent.tsx
+  - index.ts
+
+```tsx
+// MyComponent/MyChildComponent.tsx
+
+import type { FC } from 'react'
+
+/** What a parent passes to `MyChildComponent`. */
+export type MyChildComponentProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. Used only by its parent component. */
+export const MyChildComponent: FC<MyChildComponentProps> = ({ name }) => {
+	return <div>{name}</div>
+}
+```
+
+```tsx
+// MyComponent/MyBadComponent.tsx
+
+import type { FC } from 'react'
+
+import { MyChildComponent } from './MyChildComponent'
+
+/** What a parent passes to `MyBadComponent`. */
+export type MyBadComponentProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. */
+export const MyBadComponent: FC<MyBadComponentProps> = ({ name }) => {
+	return <MyChildComponent name={name} />
+}
+```
+
+```ts
+// MyComponent/index.ts
+
+export { MyBadComponent, type MyBadComponentProps } from './MyBadComponent'
+```
+
+Problems with this version:
+
+- The entry component is named `MyBadComponent`, but the folder is `MyComponent`. Imports from the folder no longer match what they return.
+
+### Function Components
+
+Modern React prefers function components over class components. There's no rule that states we can't use class components, but there should be strong justification that proves a class component is the better solution.
+
+Arrow functions are also preferred over traditional functions (see [Functions](#functions) for the exceptions). When using arrow functions for components, they should be typed using the `FC` type from the `react` library. `FC` is a type, so import it with `import type` (see [Imports](#imports)). If the component takes props, a well defined prop type should accompany the component, reusing the same name as the component the props are used for, appending `Props` to the end of the type's name.
+
+Every prop is marked `readonly`. Props are inputs owned by the parent, and a component should never mutate them.
+
+Do:
+
+```tsx
+// MyComponent.tsx
+
+import type { FC } from 'react'
+
+/** What a parent passes to `MyComponent`. */
+export type MyComponentProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. */
+export const MyComponent: FC<MyComponentProps> = ({ name }) => {
+	return <div>{name}</div>
+}
+```
+
+Don't:
+
+```tsx
+// MyComponent.tsx
+
+/** What a parent passes to `MyComponent`. */
+export type MyComponentProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. */
+export const MyComponent = ({ name }: MyComponentProps) => {
+	return <div>{name}</div>
+}
+```
+
+Problems with this version:
+
+- The component isn't typed with `FC`.
+
+Don't:
+
+```tsx
+// MyComponent.tsx
+
+/** What a parent passes to `MyComponent`. */
+export type MyComponentProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. */
+export function MyComponent({ name }: MyComponentProps) {
+	return <div>{name}</div>
+}
+```
+
+Problems with this version:
+
+- Uses a function declaration instead of an arrow function typed with `FC`.
+
+Don't:
+
+```tsx
+// MyComponent.tsx
+
+import type { FC } from 'react'
+
+/** What a parent passes to `MyComponent`. */
+export type SomeProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. */
+export const MyComponent: FC<SomeProps> = ({ name }) => {
+	return <div>{name}</div>
+}
+```
+
+Problems with this version:
+
+- The props type isn't named after the component. It should be `MyComponentProps`.
+
+Don't:
+
+```tsx
+// MyComponent.tsx
+
+import type { FC } from 'react'
+
+/** What a parent passes to `MyComponent`. */
+export type MyComponentProps = {
+	/** Name to show. */
+	name: string
+}
+
+/** Shows a name. */
+export const MyComponent: FC<MyComponentProps> = ({ name }) => {
+	return <div>{name}</div>
+}
+```
+
+Problems with this version:
+
+- The prop isn't marked `readonly`.
+
+#### Generic Components
+
+`FC<Props>` can't express a generic component, because the type parameter has to belong to the function itself. Generic components are the one exception to the `FC` rule: write them as a generic arrow function with typed props and a `ReactNode` return type. The trailing comma in `<T,>` keeps the `.tsx` parser from reading it as JSX.
+
+Do:
+
+```tsx
+// components/ItemList.tsx
+
+import type { ReactNode } from 'react'
+
+/** What a parent passes to `ItemList`. */
+export type ItemListProps<T> = {
+	/** Items to show, in order. */
+	readonly items: readonly T[]
+	/** Returns a key that is unique and stable for an item. */
+	readonly getKey: (item: T) => string
+	/** Renders one item's content. */
+	readonly renderItem: (item: T) => ReactNode
+}
+
+/**
+ * Shows any kind of items as a list.
+ *
+ * Use it when a list needs no behavior of its own. The caller decides how each item looks.
+ */
+export const ItemList = <T,>({ items, getKey, renderItem }: ItemListProps<T>): ReactNode => {
+	return (
+		<ul>
+			{items.map((item) => (
+				<li key={getKey(item)}>{renderItem(item)}</li>
+			))}
+		</ul>
+	)
+}
+```
+
+### Decomposition
+
+- **A child component used by one parent lives in that parent's folder.** If the child has files of its own, it gets its own folder inside the parent's folder. A component used more widely moves up only as far as it needs to: one shared within an area of the app stays in that area, and common components used across the app go in a top-level folder like `components/` (see [Layout Additions for React](#layout-additions-for-react)).
+- **A named region of JSX becomes a named component.** If you'd describe part of a component's JSX by name, like "the title bar", "the footer" or "the toolbar", or you're tempted to label it with a comment, extract it into a component with that name.
+- **Each component calls the hooks whose results it uses.** A parent doesn't call a hook just to pass its result down as props. This works because shared state lives in a provider or store (see [State Placement](#state-placement)), so every component that calls the hook gets the same state. If two siblings need the same local state, move that state into a provider instead of calling the hook in their parent. Passing a plain value a child needs, like a `listId`, is still fine.
+
+Do:
+
+- RecorderScreen
+  + RecorderTitleBar.tsx
+  + RecorderScreen.tsx
+  + RecordButton.tsx
+  - index.ts
+
+```tsx
+// features/recorder/RecorderScreen/RecorderScreen.tsx
+
+import type { FC } from 'react'
+
+import { RecordButton } from './RecordButton'
+import { RecorderTitleBar } from './RecorderTitleBar'
+
+/** The recorder's screen: its title bar and the record button. */
+export const RecorderScreen: FC = () => {
+	return (
+		<main>
+			<RecorderTitleBar />
+			<RecordButton />
+		</main>
+	)
+}
+```
+
+```tsx
+// features/recorder/RecorderScreen/RecordButton.tsx
+
+import type { FC } from 'react'
+
+import { useRecorder } from '@/features/recorder/useRecorder'
+
+/** Starts a recording, or stops the one that's running. */
+export const RecordButton: FC = () => {
+	const { isRecording, start, stop } = useRecorder()
+
+	return (
+		<button type="button" onClick={isRecording ? stop : start}>
+			{isRecording ? 'Stop' : 'Record'}
+		</button>
+	)
+}
+```
+
+Don't:
+
+```tsx
+// features/recorder/RecorderScreen.tsx
+
+import type { FC } from 'react'
+
+import { RecordButton } from '@/features/recorder/RecordButton'
+import { useRecorder } from '@/features/recorder/useRecorder'
+
+/** The recorder's screen: its title bar and the record button. */
+export const RecorderScreen: FC = () => {
+	const recorder = useRecorder()
+
+	return (
+		<main>
+			{/* Title bar */}
+			<header>
+				<h1>Recorder</h1>
+				{recorder.isRecording ? <span>Recording</span> : null}
+			</header>
+			<RecordButton recorder={recorder} />
+		</main>
+	)
+}
+```
+
+Problems with this version:
+
+- `RecordButton` is only used here, but it sits at the feature level instead of in `RecorderScreen`'s folder.
+- The title bar is a named region of JSX, labeled with a comment, instead of a `RecorderTitleBar` component.
+- `RecorderScreen` calls `useRecorder` only to pass the result to `RecordButton` as a prop. `RecordButton` should call the hook itself.
+
+### State Placement
+
+Put each piece of state in the narrowest place that every component using it can reach:
+
+1. **State used by one component stays in that component**, or in a hook the component calls (see [Hooks](#hooks)).
+2. **State shared by several components in one tree goes in a provider**: a context, a provider component that holds the state, and a `use<Thing>` hook that throws when it's used outside the provider. Split these into three files, following [Exports](#exports).
+3. **State shared across separate React roots, windows or tabs lives in whatever outlives all of them**, such as the server, the native layer, or storage. Each root mirrors that state by subscribing to change events. Context can't cross roots.
+
+Never keep mutable state in module scope for UI. A `let` or a `Map` at the top of a file outlives the component tree, survives unmounts, leaks between tests, and changes without React knowing, so nothing re-renders. A cache of fetched data, owned by one data-access file and given an explicit eviction rule, is the one exception, because it's a data cache rather than UI state (see [Stable Promises](#stable-promises)).
+
+Do:
+
+```ts
+// features/recorder/RecorderContext.ts
+
+import { createContext } from 'react'
+
+/** The recorder's state and controls, shared with everything inside `RecorderProvider`. */
+export type RecorderContextValue = {
+	/** Whether a recording is running right now. */
+	readonly isRecording: boolean
+	/** Starts a recording. Does nothing if one is already running. */
+	readonly start: () => void
+	/** Stops the running recording. Does nothing if there isn't one. */
+	readonly stop: () => void
+}
+
+/** Carries the recorder to components. Read it with `useRecorder`, not directly. */
+export const RecorderContext = createContext<RecorderContextValue | null>(null)
+```
+
+```tsx
+// features/recorder/RecorderProvider.tsx
+
+import { type FC, type ReactNode, useMemo, useState } from 'react'
+
+import { RecorderContext } from './RecorderContext'
+
+/** What a parent passes to `RecorderProvider`. */
+export type RecorderProviderProps = {
+	/** The part of the app that can use the recorder. */
+	readonly children: ReactNode
+}
+
+/**
+ * Holds the recorder's state for the components inside it.
+ *
+ * Place it once, above every component that calls `useRecorder`.
+ */
+export const RecorderProvider: FC<RecorderProviderProps> = ({ children }) => {
+	const [isRecording, setIsRecording] = useState(false)
+
+	const value = useMemo(
+		() => ({
+			isRecording,
+			start: () => setIsRecording(true),
+			stop: () => setIsRecording(false),
+		}),
+		[isRecording],
+	)
+
+	return <RecorderContext value={value}>{children}</RecorderContext>
+}
+```
+
+```ts
+// features/recorder/useRecorder.ts
+
+import { use } from 'react'
+
+import { RecorderContext, type RecorderContextValue } from './RecorderContext'
+
+/** What `useRecorder` returns. */
+export type UseRecorderResult = RecorderContextValue
+
+/**
+ * Gives a component the recorder's state and controls.
+ *
+ * @throws {@link Error} if the component isn't inside a `RecorderProvider`.
+ */
+export const useRecorder = (): UseRecorderResult => {
+	const value = use(RecorderContext)
+
+	if (value === null) {
+		throw new Error('useRecorder must be used inside <RecorderProvider>')
+	}
+
+	return value
+}
+```
+
+Don't:
+
+```ts
+// features/recorder/recorderSession.ts
+
+let isRecording = false
+
+/** Starts a recording. */
+export const startRecording = (): void => {
+	isRecording = true
+}
+
+/** Stops the recording. */
+export const stopRecording = (): void => {
+	isRecording = false
+}
+
+/** Says whether a recording is running. */
+export const getIsRecording = (): boolean => {
+	return isRecording
+}
+```
+
+Problems with this version:
+
+- React doesn't know when `isRecording` changes, so components that read it don't re-render.
+- The value outlives the component tree. It survives unmounting and hot reloads, and leaks from one test into the next.
+- A file of related functions breaks the one-export-per-file rule. It's a sign the state needs a provider.
+
+### Hooks
+
+Hooks let us group stateful logic by domain and keep components focused on rendering. A component should call hooks and render their results. It shouldn't fetch, filter, or transform data itself.
+
+Guidelines:
+
+- Hook names start with `use` and describe the domain, e.g. `useDataList` and not `useData`.
+- One exported hook per file, and the file name matches the hook name.
+- Hooks return a typed object named after the hook with `Result` appended, e.g. `UseDataListResult`.
+- Logic that is only meaningful together belongs in one hook. Split a hook only when its parts can be used on their own.
+- A component can hold a little state of its own: up to two state hooks (`useState` or `useReducer`) and one simple effect. Past that, move the logic into a `use<Domain>` hook.
+- Never fetch data inside a component's `useEffect`. Read it with `use()`, or call a hook that owns the fetching.
+- Hooks used only by one component live in that component's folder. A hook used more widely moves up only as far as it needs to: a hook shared within one area of the app stays in that area, and only general-purpose or app-wide hooks go in a top-level folder like `hooks/` (see [Layout Additions for React](#layout-additions-for-react)).
+
+Loading and error states:
+
+- **Default:** for data that's only displayed, read it with `use()` and let `<Suspense>` and an error boundary handle the loading and error states. In that case, don't track `isLoading` or `error` in the component or hook. The example below follows this default.
+- **Exception:** when a read is mixed with edits to the same data, polled on an interval, or comes from a synchronous source, a `use<Domain>` hook that owns its own loading and error state is fine. Model that state as a discriminated union (see [Discriminated Unions](#discriminated-unions)), not as separate `isLoading` and `error` flags.
+- Promises passed to `use()` must be stable across renders. Create them in a cache or a parent, never inline during render (see [Stable Promises](#stable-promises)).
+
+Do:
+
+- features/lists/DataList
+  + DataList.tsx
+  + DataListContent.tsx
+  + getListItems.ts
+  + useDataList.ts
+  - index.ts
+
+`ListItem` is the generated type from [Data Boundaries](#data-boundaries), and `fetchListItems` is the guarded fetch from the same section.
+
+```ts
+// features/lists/DataList/getListItems.ts
+
+import { fetchListItems } from '@/api/fetchListItems'
+import type { ListItem } from '@/api/generated/ListItem'
+
+const maxCachedLists = 20
+
+const cache = new Map<string, Promise<readonly ListItem[]>>()
+
+/**
+ * Returns the promise for a list's items, and starts loading them on first use.
+ *
+ * The same list always gets the same promise, so the result is safe to pass to `use()`.
+ * Keeps up to 20 lists, then drops the oldest.
+ */
+export const getListItems = (listId: string): Promise<readonly ListItem[]> => {
+	const cached = cache.get(listId)
+
+	if (cached) {
+		return cached
+	}
+
+	const promise = fetchListItems(listId)
+	promise.catch(() => cache.delete(listId))
+	cache.set(listId, promise)
+
+	if (cache.size > maxCachedLists) {
+		const oldestListId = cache.keys().next().value
+
+		if (oldestListId !== undefined) {
+			cache.delete(oldestListId)
+		}
+	}
+
+	return promise
+}
+```
+
+```ts
+// features/lists/DataList/useDataList.ts
+
+import { use, useMemo, useState } from 'react'
+
+import type { ListItem } from '@/api/generated/ListItem'
+
+import { getListItems } from './getListItems'
+
+type SortDirection = 'asc' | 'desc'
+
+/** What `useDataList` returns. */
+export type UseDataListResult = {
+	/** The list's items after searching and sorting. */
+	readonly visibleItems: readonly ListItem[]
+	/** The current search text. */
+	readonly query: string
+	/** Replaces the search text. */
+	readonly setQuery: (query: string) => void
+	/** The order the items are sorted in, by label. */
+	readonly sortDirection: SortDirection
+	/** Switches between ascending and descending order. */
+	readonly toggleSortDirection: () => void
+}
+
+/**
+ * Loads a list's items and lets the user search and sort them.
+ *
+ * Suspends while the items load, so call it under `<Suspense>` and an error boundary.
+ *
+ * @param listId - ID of the list to load.
+ */
+export const useDataList = (listId: string): UseDataListResult => {
+	const items = use(getListItems(listId))
+	const [query, setQuery] = useState('')
+	const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
+
+	const visibleItems = useMemo(() => {
+		const normalizedQuery = query.trim().toLowerCase()
+
+		return items
+			.filter((item) => item.label.toLowerCase().includes(normalizedQuery))
+			.toSorted((a, b) =>
+				sortDirection === 'asc'
+					? a.label.localeCompare(b.label)
+					: b.label.localeCompare(a.label),
+			)
+	}, [items, query, sortDirection])
+
+	const toggleSortDirection = () => {
+		setSortDirection((previous) => (previous === 'asc' ? 'desc' : 'asc'))
+	}
+
+	return { visibleItems, query, setQuery, sortDirection, toggleSortDirection }
+}
+```
+
+```tsx
+// features/lists/DataList/DataListContent.tsx
+
+import type { FC } from 'react'
+
+import { useDataList } from './useDataList'
+
+/** What a parent passes to `DataListContent`. */
+export type DataListContentProps = {
+	/** ID of the list to show. */
+	readonly listId: string
+}
+
+/** Shows a loaded list with its search box and sort button. Used only by `DataList`. */
+export const DataListContent: FC<DataListContentProps> = ({ listId }) => {
+	const { visibleItems, query, setQuery, sortDirection, toggleSortDirection } = useDataList(listId)
+
+	return (
+		<section>
+			<input
+				type="search"
+				aria-label="Search items"
+				value={query}
+				onChange={(event) => setQuery(event.target.value)}
+				placeholder="Search"
+			/>
+			<button type="button" onClick={toggleSortDirection}>
+				Sort {sortDirection === 'asc' ? 'A–Z' : 'Z–A'}
+			</button>
+			<ul>
+				{visibleItems.map((item) => (
+					<li key={item.id}>{item.label}</li>
+				))}
+			</ul>
+		</section>
+	)
+}
+```
+
+```tsx
+// features/lists/DataList/DataList.tsx
+
+import { type FC, Suspense } from 'react'
+import { ErrorBoundary } from 'react-error-boundary'
+
+import { DataListContent } from './DataListContent'
+
+/** What a parent passes to `DataList`. */
+export type DataListProps = {
+	/** ID of the list to show. */
+	readonly listId: string
+}
+
+/**
+ * Shows a list of items that the user can search and sort.
+ *
+ * Handles its own loading and error states.
+ */
+export const DataList: FC<DataListProps> = ({ listId }) => {
+	return (
+		<ErrorBoundary
+			resetKeys={[listId]}
+			fallbackRender={({ error }) => (
+				<p role="alert">Couldn't load the list: {error.message}</p>
+			)}
+		>
+			<Suspense fallback={<p>Loading…</p>}>
+				<DataListContent listId={listId} />
+			</Suspense>
+		</ErrorBoundary>
+	)
+}
+```
+
+```ts
+// features/lists/DataList/index.ts
+
+export { DataList, type DataListProps } from './DataList'
+```
+
+Don't:
+
+```tsx
+// DataList.tsx
+
+import { type FC, useEffect, useState } from 'react'
+
+import { fetchListItems } from '@/api/fetchListItems'
+
+/** What a parent passes to `DataList`. */
+export type DataListProps = {
+	/** ID of the list to show. */
+	readonly listId: string
+}
+
+/**
+ * Shows a list of items that the user can search and sort.
+ *
+ * Handles its own loading and error states.
+ */
+export const DataList: FC<DataListProps> = ({ listId }) => {
+	const [items, setItems] = useState<any[]>([])
+	const [loading, setLoading] = useState(true)
+	const [err, setErr] = useState<any>(null)
+	const [q, setQ] = useState('')
+	const [asc, setAsc] = useState(true)
+
+	useEffect(() => {
+		setLoading(true)
+		fetchListItems(listId)
+			.then((res) => {
+				setItems(res)
+				setLoading(false)
+			})
+			.catch((e) => {
+				setErr(e)
+				setLoading(false)
+			})
+	}, [listId])
+
+	if (loading) return <p>Loading…</p>
+	if (err) return <p>Error: {err.message}</p>
+
+	// sorts state in place and recalculates on every render
+	const sorted = items.sort((a, b) =>
+		asc ? a.label.localeCompare(b.label) : b.label.localeCompare(a.label),
+	)
+
+	return (
+		<section>
+			<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" />
+			<button onClick={() => setAsc(!asc)}>Sort {asc ? 'A–Z' : 'Z–A'}</button>
+			<ul>
+				{sorted
+					.filter((i) => i.label.toLowerCase().includes(q.trim().toLowerCase()))
+					.map((i) => (
+						<li key={i.id}>{i.label}</li>
+					))}
+			</ul>
+		</section>
+	)
+}
+```
+
+Problems with this version:
+
+- Fetching, filtering, sorting, and rendering are tangled together in one component, so none of them can be reused or tested on their own.
+- Loading and error states are managed by hand with `useState` and `useEffect` instead of `use()`, `<Suspense>`, and an error boundary.
+- The effect has no cleanup. If `listId` changes quickly, a slow earlier response can overwrite a newer one.
+- `items.sort()` mutates state directly, and the sort runs again on every keystroke.
+- `any` types and short names like `q` and `err` hide what the state represents.
+
+#### Error Boundaries
+
+React 19 still has no hook-based error boundary, so catching render errors needs a class component. Use the `react-error-boundary` package's `ErrorBoundary` rather than writing one per feature. If a custom boundary is needed, it is one of the cases where a class component is justified (see [Function Components](#function-components)). Keep it in its own file named after the class, and pass `resetKeys` so the boundary recovers when the inputs that caused the error change.
+
+Error boundaries only catch errors thrown while rendering, which includes a rejected promise read with `use()`. They don't catch errors in event handlers, timers, or callbacks from native code or other libraries. Code in those places still needs `try`/`catch`, and has to put the error into state or report it some other way.
+
+#### Stable Promises
+
+`use()` suspends until a promise settles and expects the same promise on every render. A promise created inline during render is a new promise each time, which causes the component to suspend forever. Promises must come from a cache or be passed down from a parent.
+
+In application code, prefer the project's data layer instead of hand-rolled caches: TanStack Query (`useSuspenseQuery`), the router's loaders, or React's `cache()` in Server Components. The module-level `Map` in `getListItems` keeps the example above self-contained. Any hand-rolled cache like it needs the same rules:
+
+- **It lives in one data-access file.** This is the one place module-level mutable state is allowed (see [State Placement](#state-placement)).
+- **It has an explicit eviction rule.** Otherwise it grows for the life of the app. `getListItems` caps the cache at 20 lists and drops the oldest. It also drops a rejected promise, so a retry can fetch again.
+- **Entries are invalidated when their data changes.** After an edit, delete the affected key so the next read fetches fresh data.
+
+When a new promise replaces one that's already showing, such as after a refresh or when `listId` changes, wrap the state update that causes it in `startTransition`. React then keeps showing the current content until the new data is ready, instead of flashing back to the `<Suspense>` fallback.
+
+```tsx
+const [listId, setListId] = useState(initialListId)
+
+const selectList = (nextListId: string) => {
+	startTransition(() => {
+		setListId(nextListId)
+	})
+}
+```
+
+#### Memoization and the React Compiler
+
+If the project uses the React Compiler, it memoizes values and callbacks automatically, so `useMemo` and `useCallback` can be left out. Without the compiler, memoize derived data that is expensive to compute, like the filtered and sorted list above. Only wrap a callback in `useCallback` when it is passed to a memoized child or used in a dependency array, which is why `toggleSortDirection` above is a plain function.
+
+### Testing React Components
+
+These are the React tools and conventions for the practices in [Testing](#testing) and [Testing in TypeScript](#testing-in-typescript).
+
+- Use Testing Library (React Testing Library on the web, React Native Testing Library on native) with `user-event` for interactions.
+- Find elements by role and accessible name first (`getByRole('button', { name: 'Sort A–Z' })`), then by label or text. `data-testid` is a last resort for elements with no accessible name. A component that's hard to query by role is usually hard to use with a screen reader too.
+- Assert on output the user can observe: text, roles, what's enabled or selected. Don't assert on component state, hook return values, props passed to children, or class names.
+- Wait for async results with `findBy*` queries or `waitFor`, never with fixed delays.
+- Test a feature through its entry component. The hooks it uses internally, its children and its helpers are covered through it. Use `renderHook` only for a general-purpose hook that other areas of the app use.
+- Use a spy for a callback prop whose call *is* the behavior, like `onSelect`.
+- Register `@testing-library/jest-dom` in the test setup file, for readable matchers like `toHaveTextContent` and `toBeDisabled`.
+- Watch for state that outlives a test. In the example below, each test uses its own `listId` so the `getListItems` cache can't leak between them.
+
+Do:
+
+```tsx
+// features/lists/DataList/DataList.test.tsx
+
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { setupServer } from 'msw/node'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+
+import { DataList } from './DataList'
+
+const server = setupServer(
+	http.get('/api/lists/:listId/items', () => {
+		return HttpResponse.json([
+			{ id: '1', label: 'Banana', pinned: false },
+			{ id: '2', label: 'Apple', pinned: false },
+			{ id: '3', label: 'Cherry', pinned: true },
+		])
+	}),
+)
+
+beforeAll(() => server.listen())
+afterEach(() => server.resetHandlers())
+afterAll(() => server.close())
+
+const getItemLabels = (): readonly (string | null)[] => {
+	return screen.getAllByRole('listitem').map((item) => item.textContent)
+}
+
+describe('DataList', () => {
+	describe('given a list with items', () => {
+		it('shows the items sorted A to Z', async () => {
+			render(<DataList listId="fruit" />)
+
+			await screen.findByRole('list')
+
+			expect(getItemLabels()).toEqual(['Apple', 'Banana', 'Cherry'])
+		})
+
+		describe('when the user searches', () => {
+			it('shows only the matching items', async () => {
+				const user = userEvent.setup()
+				render(<DataList listId="fruit-search" />)
+
+				await user.type(await screen.findByRole('searchbox', { name: 'Search items' }), 'an')
+
+				expect(getItemLabels()).toEqual(['Banana'])
+			})
+		})
+
+		describe('when the user changes the sort order', () => {
+			it('shows the items sorted Z to A', async () => {
+				const user = userEvent.setup()
+				render(<DataList listId="fruit-sort" />)
+
+				await user.click(await screen.findByRole('button', { name: 'Sort A–Z' }))
+
+				expect(getItemLabels()).toEqual(['Cherry', 'Banana', 'Apple'])
+			})
+		})
+	})
+
+	describe('given the server fails', () => {
+		it('shows an error message', async () => {
+			server.use(
+				http.get('/api/lists/:listId/items', () => {
+					return new HttpResponse(null, { status: 500 })
+				}),
+			)
+
+			render(<DataList listId="broken" />)
+
+			expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the list")
+		})
+	})
+})
+```
+
+Don't:
+
+```tsx
+// features/lists/DataList/useDataList.test.tsx
+
+import { render, renderHook } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+
+import { DataList } from './DataList'
+import { getListItems } from './getListItems'
+import { sortItems, useDataList } from './useDataList'
+
+vi.mock('./getListItems', () => ({
+	getListItems: vi.fn(() => Promise.resolve([])),
+}))
+
+describe('sortItems', () => {
+	it('works', () => {
+		const items = [
+			{ id: '1', label: 'b', pinned: false },
+			{ id: '2', label: 'a', pinned: false },
+		]
+
+		expect(sortItems(items, 'asc')[0]?.label).toBe('a')
+	})
+})
+
+describe('useDataList', () => {
+	it('calls getListItems with the list id', () => {
+		renderHook(() => useDataList('fruit'))
+
+		expect(getListItems).toHaveBeenCalledWith('fruit')
+	})
+})
+
+describe('DataList', () => {
+	it('matches the snapshot', () => {
+		const { container } = render(<DataList listId="fruit" />)
+
+		expect(container).toMatchSnapshot()
+	})
+})
+```
+
+Problems with this version:
+
+- `sortItems` was exported from `useDataList.ts` only so the test could import it.
+- It tests too low. `useDataList` and `getListItems` are internals of `DataList`, so inlining or renaming them breaks the tests even though users see no difference.
+- It mocks a module the project owns, so the real fetching, guarding and error handling never run.
+- It checks that a function was called, not what the user sees.
+- Test names like "works" and "calls getListItems" describe code, not behavior.
+- The snapshot fails on any markup change, so it gets updated without anyone reading it, and it doesn't say what was supposed to be true. Here it only captures the Suspense fallback anyway.
+
+### Suggested Lint Rules for React
+
+Like the [lint rules for TypeScript](#suggested-lint-rules-for-typescript), these are suggestions, and the same cautions about versions apply. They cover the React parts of this guide:
+
+- `react/function-component-definition`, configured for arrow functions: the component style (see [Function Components](#function-components)).
+- `react-refresh/only-export-components`: flags extra non-component exports in component files.
+- `no-restricted-syntax` on top-level `let` declarations and top-level `new Map()` and `new Set()`, applied to `.tsx` and `use*.ts` files: no module-level mutable state in UI code (see [State Placement](#state-placement)).
+- `eslint-plugin-testing-library` and `eslint-plugin-jest-dom`: Testing Library queries and matchers used the recommended way (see [Testing React Components](#testing-react-components)).
+
+These rules have no off-the-shelf lint rule. A team that wants them enforced can write custom rules or CI scripts:
+
+| Rule | How to enforce it |
+| --- | --- |
+| At most two state hooks and one effect per component (see [Hooks](#hooks)) | Custom lint rule that counts hook calls in component bodies |
+| No fetching inside a component's `useEffect` (see [Hooks](#hooks)) | Custom lint rule |
+| Hooks are named `use<Domain>` and return `Use<Domain>Result` (see [Hooks](#hooks)) | Custom lint rule on exported `use*` functions |
+| A child used by one parent nests in that parent's folder (see [Decomposition](#decomposition)) | CI script over the import graph, since lint sees one file at a time |
+
+### Platform Notes: React Native
+
+Parts 1 to 3 apply to React Native as written, with these differences:
+
+- **`lib` and built-ins.** React Native has no DOM, so drop `DOM` and `DOM.Iterable` from `lib`. Hermes may also be missing newer built-ins, such as the ES2023 array methods, depending on its version. Either set `lib` to what the engine supports, or add a polyfill (for example from `core-js`) and import it first in the app's entry file. Unit tests that run on Node can't catch a missing built-in, because Node has it, so test on a device or emulator.
+- **Codegen specs** for native modules and components must use `interface` and `export default`, because the codegen tool requires them. They're an exception to [Exports](#exports) and [Types over Interfaces](#types-over-interfaces). Exclude them from those lint rules in the lint config.
+- **Each native window is its own React root.** Context doesn't cross roots, so state shared between windows belongs in the native layer, with each window mirroring it through events (see [State Placement](#state-placement)).
+- **Error boundaries in development builds.** The red error screen still appears when an error boundary catches an error. This is expected. Check the boundary's fallback in a release build.
