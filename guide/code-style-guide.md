@@ -146,7 +146,7 @@ The rules in this part share one goal: wrong code should fail to compile, with a
 
 ### Compiler Settings
 
-Every project starts from these compiler options:
+Every project turns on these compiler options:
 
 ```jsonc
 {
@@ -154,8 +154,7 @@ Every project starts from these compiler options:
 		"strict": true,
 		"noUncheckedIndexedAccess": true,
 		"verbatimModuleSyntax": true,
-		"erasableSyntaxOnly": true,
-		"lib": ["ES2023", "DOM", "DOM.Iterable"]
+		"erasableSyntaxOnly": true
 	}
 }
 ```
@@ -164,7 +163,12 @@ Every project starts from these compiler options:
 - `noUncheckedIndexedAccess` types `items[0]` and `record[key]` as possibly `undefined`, which they are.
 - `verbatimModuleSyntax` requires `import type` for types (see [Imports](#imports)).
 - `erasableSyntaxOnly` rejects TypeScript syntax that generates runtime code, such as enums and namespaces. Code that passes it can run through type stripping in Node and modern bundlers unchanged.
-- `lib` tells TypeScript which built-ins the runtime provides, so it has to match the runtime the code actually runs on. The values above are for browsers. `ES2023` makes the non-mutating array methods like `toSorted` available (see [Immutability](#immutability)), and `DOM` covers browser APIs. A runtime without the DOM, such as Node or React Native, or one with an older JavaScript engine, needs different values or a polyfill (see [Platform Notes: React Native](#platform-notes-react-native)). Otherwise TypeScript accepts calls to methods that don't exist at runtime.
+
+Options that describe where the code runs are the project's own choice, and this guide doesn't set them. That covers `lib`, `target`, `module`, `moduleResolution`, `jsx` and `types`. The one rule for them is that they tell the truth about the runtime:
+
+- `lib` tells TypeScript which built-ins exist at runtime. A browser app might use `["ES2023", "DOM", "DOM.Iterable"]`, a Node service `["ES2023"]` with `@types/node`, and a React Native app whatever its JavaScript engine supports (see [Platform Notes: React Native](#platform-notes-react-native)).
+- If `lib` promises more than the runtime has, TypeScript accepts calls to methods that don't exist, and the code fails when it runs. Either lower `lib` to match, or add a polyfill for the gap.
+- Some examples in this guide use the ES2023 array methods, such as `toSorted` (see [Immutability](#immutability)). A project whose `lib` doesn't include them uses the equivalent that copies first, such as `[...items].sort()`.
 
 ### No `any`
 
@@ -452,7 +456,7 @@ Prefer immutable data wherever possible:
 - Use `const`. Use `let` only when a variable is reassigned.
 - Mark object properties `readonly` and arrays `readonly T[]`, in props, function parameters, and return types.
 - Use `as const` for fixed values like lookup tables and option lists.
-- Create new objects and arrays instead of changing existing ones: spread to update, and use the non-mutating array methods `toSorted`, `toReversed`, `toSpliced`, and `with` instead of `sort`, `reverse`, `splice`, and index assignment.
+- Create new objects and arrays instead of changing existing ones: spread to update, and use the non-mutating array methods `toSorted`, `toReversed`, `toSpliced`, and `with` instead of `sort`, `reverse`, `splice`, and index assignment. Where the project's runtime doesn't have those methods, copy the array first: `[...items].sort()`.
 
 Do:
 
