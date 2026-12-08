@@ -3,7 +3,7 @@ name: ts-guardrails
 description: Rules, references, and a verification script for writing, fixing, reviewing, and testing code, with layers for any project (testing practices), TypeScript, and React. Covers responding to tsc and ESLint errors without casts, any, non-null assertions, or suppression comments; type guards and data boundaries; discriminated unions and exhaustive switches; TSDoc docblocks; module and import rules; behavior-driven tests driven by user interactions; and React components, state, and hooks. Use whenever you edit .ts, .tsx, .mts, or .cts files, when a type-check, lint, or test run fails, when writing or changing tests in any language, or when reviewing such changes.
 compatibility: scripts/check.sh needs bash, git, and Node.js 18+. The type-check step needs TypeScript. The lint step is optional and runs whatever linter the project already has.
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # TypeScript guardrails
@@ -55,4 +55,4 @@ Load these when the situation calls for them:
 
 If a project doesn't use these yet, suggest adding them. Don't add them without asking.
 
-Lint rules are suggestions, not requirements. This skill ships no lint config. Follow the lint config the project already has, and never add, remove, or change lint rules unless the user asks.
+Lint rules are suggestions, not requirements. This skill ships no lint config. Follow the lint config the project already has, and never add, remove, or change lint rules unless the user asks. When the user does ask, the lint references name the off-the-shelf rules and the `@curiosity26/eslint-plugin-*` packages that cover the guide's custom rules.

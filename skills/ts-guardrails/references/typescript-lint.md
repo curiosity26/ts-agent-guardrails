@@ -8,7 +8,7 @@ Linting is more a matter of preference than compiler settings are. The compiler 
 
 A few things to keep in mind:
 
-- **This guide isn't the source of truth for a lint config.** It names rules and says what each one is for. Keep the config itself, and any custom rules, in their own package with their own versions, so projects can install and upgrade them on their own schedule.
+- **This guide isn't the source of truth for a lint config.** It names rules and says what each one is for. The config lives in each project. The custom rules live in [eslint-guardrails](https://github.com/curiosity26/eslint-guardrails), where each rule is its own npm package with its own version, so projects can install and upgrade them one at a time.
 - **Rule names and options change between versions.** The names below are for ESLint with `typescript-eslint` 8. ESLint 8 and earlier use `.eslintrc` files, ESLint 9 and later use flat config, and plugins rename and retire rules between major versions. Check each rule against the versions the project uses.
 - **Other linters work too.** A project that uses Biome or Oxlint can apply whichever of its rules cover the same ground.
 - **Changing a project's lint setup is its own change.** Don't add or tighten rules as part of an unrelated change. Agree on it with the team first.
@@ -48,11 +48,18 @@ Modules:
 
 Generated files and files whose format a tool dictates are excluded from these rules in the lint config (see [Exports](modules.md#exports)).
 
-Some rules in this guide have no off-the-shelf lint rule. A team that wants them enforced can write small custom ESLint rules or CI scripts. These are the most optional of all:
+Some rules in this guide have no off-the-shelf lint rule. [eslint-guardrails](https://github.com/curiosity26/eslint-guardrails) publishes a small plugin for each one, so a team installs only the ones it wants. Each plugin holds a single rule, supports ESLint 8, 9 and 10, and comes with a recommended config that turns the rule on as a warning:
 
-| Rule | How to enforce it |
+| Rule in this guide | Package |
 | --- | --- |
-| `unknown` only as a guard's parameter or a caught error (see [Data Boundaries](data-boundaries.md#data-boundaries)) | Custom lint rule |
-| A file is named after its export (see [File Names](modules.md#file-names)) | Custom lint rule. `eslint-plugin-check-file` can enforce the casing but not the match |
+| `unknown` only as a guard's parameter or a caught error (see [Data Boundaries](data-boundaries.md#data-boundaries)) | [`@curiosity26/eslint-plugin-unknown-only-in-guards`](https://www.npmjs.com/package/@curiosity26/eslint-plugin-unknown-only-in-guards) |
+| A `switch` on a union ends with `default: return assertNever(...)` (see [Exhaustive Switch Statements](type-safety.md#exhaustive-switch-statements)) | [`@curiosity26/eslint-plugin-require-assert-never`](https://www.npmjs.com/package/@curiosity26/eslint-plugin-require-assert-never). Uses type information by default |
+| One export per file, in a file named after it (see [Exports](modules.md#exports) and [File Names](modules.md#file-names)) | [`@curiosity26/eslint-plugin-filename-matches-export`](https://www.npmjs.com/package/@curiosity26/eslint-plugin-filename-matches-export) |
+| Tests don't mock modules the project owns (see [Testing in TypeScript](typescript-testing.md#testing-in-typescript)) | [`@curiosity26/eslint-plugin-no-mock-own-modules`](https://www.npmjs.com/package/@curiosity26/eslint-plugin-no-mock-own-modules) |
+
+Two rules need the whole project at once, which a linter can't see, so they're CI checks instead:
+
+| Rule in this guide | How to check it |
+| --- | --- |
 | Generated boundary types are current (see [Data Boundaries](data-boundaries.md#data-boundaries)) | CI job that regenerates them and fails on a diff |
 | No exports used only by tests (see [Don't Expose Code Just for Tests](practices.md#dont-expose-code-just-for-tests)) | `knip --production`, which ignores test files and so reports exports that only tests use |

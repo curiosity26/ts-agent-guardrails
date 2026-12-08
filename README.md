@@ -97,7 +97,7 @@ The compiler settings and the test practices are requirements. Lint rules are no
 So this package takes an advisory position:
 
 - `references/typescript-lint.md` and `references/react-lint.md` list **suggested** rules and say what each one is for. Teams adopt the ones that fit.
-- This repo ships **no lint config and no lint rules**, and it is not the source of truth for either. An installable config and the custom rules belong in their own package, versioned on their own.
+- This repo ships **no lint config and no lint rules**, and it is not the source of truth for either. The custom rules the guide describes are published from [eslint-guardrails](https://github.com/curiosity26/eslint-guardrails), one npm package for each rule (`@curiosity26/eslint-plugin-*`), versioned on their own.
 - The always-on rules tell agents to follow the project's existing lint config and never to add, remove, or change lint rules unless asked.
 - The check's lint step is optional. It runs whatever linter the project already has, and a project with no linter still passes, even under `GUARDRAILS_STRICT=1`.
 
