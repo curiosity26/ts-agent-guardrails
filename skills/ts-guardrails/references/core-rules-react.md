@@ -20,6 +20,18 @@ Details are in `references/react-components.md`.
 
 Read `references/react-state-and-hooks.md` before writing a hook, a provider, or data fetching.
 
+## Rendering
+
+- State holds only what's drawn, at the resolution it's drawn. A value read only in handlers or effects goes in a ref. Never read `Date.now()`, `new Date()` or `Math.random()` while rendering.
+- A value that changes on its own (the time, scroll, the pointer, a socket) is read with `useSyncExternalStore` through one shared subscription, with a snapshot that returns exactly what the component draws. Never pair `useState` with a timer or listener in a hook that several components call.
+- The component that draws a changing value is the one that subscribes to it. Don't hold it in an ancestor, pass it through components that don't draw it, or build `children` that contain it from above.
+- A hook or a context holds values that change together. Give a provider's actions their own context as soon as one component uses only the actions.
+- A list row is a `memo()` component, even with the React Compiler. Give each row its own answer (`isSelected`), never a list-level value (`selectedId`) and never a function or object created inside `map`. Keys are stable IDs.
+- Never set state in an effect to mirror props or other state. Update with `setX((previous) => ...)`, return `previous` when nothing changed, and keep the references of items that didn't change.
+- Declare components at the top level of a module, keep the tree the same shape in every state, and never disable a `react-hooks` lint rule.
+
+Read `references/react-rendering.md` before adding a context, a subscription, a timer, a list, or state that more than one component reads, and when something re-renders more than it should.
+
 ## Component tests
 
 - Test a feature through its entry component with Testing Library and `user-event`. Don't test its internal hooks or children directly.

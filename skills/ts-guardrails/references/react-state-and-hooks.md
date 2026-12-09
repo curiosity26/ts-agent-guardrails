@@ -10,7 +10,12 @@ Put each piece of state in the narrowest place that every component using it can
 2. **State shared by several components in one tree goes in a provider**: a context, a provider component that holds the state, and a `use<Thing>` hook that throws when it's used outside the provider. Split these into three files, following [Exports](modules.md#exports).
 3. **State shared across separate React roots, windows or tabs lives in whatever outlives all of them**, such as the server, the native layer, or storage. Each root mirrors that state by subscribing to change events. Context can't cross roots.
 
-Never keep mutable state in module scope for UI. A `let` or a `Map` at the top of a file outlives the component tree, survives unmounts, leaks between tests, and changes without React knowing, so nothing re-renders. A cache of fetched data, owned by one data-access file and given an explicit eviction rule, is the one exception, because it's a data cache rather than UI state (see [Stable Promises](#stable-promises)).
+A context holds values that change together. The recorder below keeps its state and its controls in one context, because every component that uses it also shows whether it's recording. As soon as one component uses only the controls, or one part of the state changes much more often than the rest, split the context (see [Contexts and Stores](react-rendering.md#contexts-and-stores)).
+
+Never keep mutable state in module scope for UI. A `let` or a `Map` at the top of a file outlives the component tree, survives unmounts, leaks between tests, and changes without React knowing, so nothing re-renders. There are two exceptions, and each lives in one file that is neither a component nor a hook:
+
+- **A cache of fetched data**, with an explicit eviction rule. It's a data cache rather than UI state (see [Stable Promises](#stable-promises)).
+- **A subscription to something outside React**, like the clock, the window or a socket, that components read with `useSyncExternalStore`. It needs a set of listeners, and it must start with the first subscriber and stop with the last (see [Values That Change on Their Own](react-rendering.md#values-that-change-on-their-own)).
 
 Do:
 
@@ -130,8 +135,8 @@ Guidelines:
 
 - Hook names start with `use` and describe the domain, e.g. `useDataList` and not `useData`.
 - One exported hook per file, and the file name matches the hook name.
-- Hooks return a typed object named after the hook with `Result` appended, e.g. `UseDataListResult`.
-- Logic that is only meaningful together belongs in one hook. Split a hook only when its parts can be used on their own.
+- Hooks return a typed object named after the hook with `Result` appended, e.g. `UseDataListResult`. A hook that returns a single primitive, like `useIsPast(): boolean`, returns it directly with no named type.
+- Logic that is only meaningful together belongs in one hook. Split a hook when its parts can be used on their own, or when they change at different rates (see [Subscribe Where It's Drawn](react-rendering.md#subscribe-where-its-drawn)).
 - A component can hold a little state of its own: up to two state hooks (`useState` or `useReducer`) and one simple effect. Past that, move the logic into a `use<Domain>` hook.
 - Never fetch data inside a component's `useEffect`. Read it with `use()`, or call a hook that owns the fetching.
 - Hooks used only by one component live in that component's folder. A hook used more widely moves up only as far as it needs to: a hook shared within one area of the app stays in that area, and only general-purpose or app-wide hooks go in a top-level folder like `hooks/` (see [Layout Additions for React](react-components.md#layout-additions-for-react)).
@@ -413,7 +418,7 @@ Error boundaries only catch errors thrown while rendering, which includes a reje
 
 In application code, prefer the project's data layer instead of hand-rolled caches: TanStack Query (`useSuspenseQuery`), the router's loaders, or React's `cache()` in Server Components. The module-level `Map` in `getListItems` keeps the example above self-contained. Any hand-rolled cache like it needs the same rules:
 
-- **It lives in one data-access file.** This is the one place module-level mutable state is allowed (see [State Placement](#state-placement)).
+- **It lives in one data-access file.** This is one of the two places module-level mutable state is allowed (see [State Placement](#state-placement)).
 - **It has an explicit eviction rule.** Otherwise it grows for the life of the app. `getListItems` caps the cache at 20 lists and drops the oldest. It also drops a rejected promise, so a retry can fetch again.
 - **Entries are invalidated when their data changes.** After an edit, delete the affected key so the next read fetches fresh data.
 
@@ -432,3 +437,7 @@ const selectList = (nextListId: string) => {
 ### Memoization and the React Compiler
 
 If the project uses the React Compiler, it memoizes values and callbacks automatically, so `useMemo` and `useCallback` can be left out. Without the compiler, memoize derived data that is expensive to compute, like the filtered and sorted list above. Only wrap a callback in `useCallback` when it is passed to a memoized child or used in a dependency array, which is why `toggleSortDirection` above is a plain function.
+
+The compiler doesn't replace `memo()`. A list row, and any component that receives `...rest` props, still needs it (see [What the Compiler Doesn't Do](react-rendering.md#what-the-compiler-doesnt-do)).
+
+Memoization only removes a render where nothing changed. It does nothing for a value that changes too often, or that reaches components that don't draw it. [Rendering](react-rendering.md#rendering) covers those.

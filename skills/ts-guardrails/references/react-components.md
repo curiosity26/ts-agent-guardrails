@@ -283,11 +283,13 @@ export const ItemList = <T,>({ items, getKey, renderItem }: ItemListProps<T>): R
 }
 ```
 
+`renderItem` runs for every item each time `ItemList` renders. For a list of any size, have it return a row component wrapped in `memo()`, and pass a `renderItem` function that stays the same between renders (see [List Rows](react-rendering.md#list-rows)).
+
 ## Decomposition
 
 - **A child component used by one parent lives in that parent's folder.** If the child has files of its own, it gets its own folder inside the parent's folder. A component used more widely moves up only as far as it needs to: one shared within an area of the app stays in that area, and common components used across the app go in a top-level folder like `components/` (see [Layout Additions for React](#layout-additions-for-react)).
 - **A named region of JSX becomes a named component.** If you'd describe part of a component's JSX by name, like "the title bar", "the footer" or "the toolbar", or you're tempted to label it with a comment, extract it into a component with that name.
-- **Each component calls the hooks whose results it uses.** A parent doesn't call a hook just to pass its result down as props. This works because shared state lives in a provider or store (see [State Placement](react-state-and-hooks.md#state-placement)), so every component that calls the hook gets the same state. If two siblings need the same local state, move that state into a provider instead of calling the hook in their parent. Passing a plain value a child needs, like a `listId`, is still fine.
+- **Each component calls the hooks whose results it uses.** A parent doesn't call a hook just to pass its result down as props. This works because shared state lives in a provider or store (see [State Placement](react-state-and-hooks.md#state-placement)), so every component that calls the hook gets the same state. If two siblings need the same local state, move that state into a provider instead of calling the hook in their parent. Passing a plain value a child needs, like a `listId`, is still fine. A value that changes often should never pass through a component that doesn't draw it (see [Subscribe Where It's Drawn](react-rendering.md#subscribe-where-its-drawn)).
 
 Do:
 

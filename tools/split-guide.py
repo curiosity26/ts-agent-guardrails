@@ -33,6 +33,7 @@ FILES = {
     "react-components.md": ("React: components", [
         "Layout Additions for React", "Component Files", "Function Components", "Decomposition"]),
     "react-state-and-hooks.md": ("React: state and hooks", ["State Placement", "Hooks"]),
+    "react-rendering.md": ("React: rendering", ["Rendering"]),
     "react-testing.md": ("React: testing components", ["Testing React Components"]),
     "react-lint.md": ("React: suggested lint rules", ["Suggested Lint Rules for React"]),
     "react-native.md": ("React Native notes", ["Platform Notes: React Native"]),
