@@ -369,3 +369,294 @@ Problems with this version:
 - `RecordButton` is only used here, but it sits at the feature level instead of in `RecorderScreen`'s folder.
 - The title bar is a named region of JSX, labeled with a comment, instead of a `RecorderTitleBar` component.
 - `RecorderScreen` calls `useRecorder` only to pass the result to `RecordButton` as a prop. `RecordButton` should call the hook itself.
+
+## Composition
+
+A component can get its content in two ways. Its props can describe the content, with flags and data that the component turns into elements. Or the caller can pass the elements in. The second way is composition, and it's the default for shared components, because each caller arranges the content it needs without the component having to know about it.
+
+When to compose:
+
+- **A shared component takes its content as elements, not as flags and data.** A prop that exists only to show, hide, swap or fill in a region of the component, like `showCloseButton`, `footerText` or `headerActionLabel`, means that region should be passed in instead.
+- **A shared component has at most two of those props.** At the third, split it into parts that the caller puts together. Props that only change how the component looks, like `size` or `tone`, don't count.
+- **Don't compose what has one arrangement.** A feature component with one caller takes the props it needs. Parts that always appear together, in the same order, are one component.
+
+How to compose:
+
+- **Use `children` for the main content, and a named `ReactNode` prop for a region whose place the component decides**, like `icon`.
+- **A component with several regions that callers arrange becomes a set of parts**: a root, and the pieces that go inside it. Each part is its own file with its own named export. Its name starts with the root's name, like `Panel`, `PanelHeader` and `PanelBody`. The parts live in a folder named after the root, and the folder's `index.ts` exports the ones callers use (see [Component Files](#component-files)).
+- **Never attach a part to its root, as in `Panel.Header`.** It puts several components behind one export, the bundler can't drop the parts a caller doesn't use, and a server component can't reach a part through a client component.
+- **The root holds the state the parts share, and provides it.** Parts read it with a `use<Root>` hook that throws outside the root, so a part in the wrong place fails with a clear message (see [State Placement](react-state-and-hooks.md#state-placement)). The root holds only what two or more parts need. State that one part draws stays in that part.
+- **Export the hook.** A caller that needs a part the folder doesn't have can then write its own, without a change to the shared component.
+- **Pass a function only when the content needs data the component owns**, as `renderItem` does in [Generic Components](#generic-components). Otherwise pass an element.
+
+Composition doesn't reduce rendering on its own. A part that receives `children` doesn't re-render them when its own state changes, but the parts' shared context still follows [Contexts and Stores](react-rendering.md#contexts-and-stores), and a caller that builds the parts from a value that changes re-renders all of them (see [Subscribe Where It's Drawn](react-rendering.md#subscribe-where-its-drawn)).
+
+Do:
+
+- components/Panel
+  + Panel.tsx
+  + PanelBody.tsx
+  + PanelContext.ts
+  + PanelHeader.tsx
+  + PanelTitle.tsx
+  + PanelToggle.tsx
+  + usePanel.ts
+  - index.ts
+
+```ts
+// components/Panel/PanelContext.ts
+
+import { createContext } from 'react'
+
+/** What a `Panel` shares with the parts inside it. */
+export type PanelContextValue = {
+	/** Whether the panel's body is showing. */
+	readonly isOpen: boolean
+	/** The `id` of the body's element, for `aria-controls`. */
+	readonly bodyId: string
+	/** Opens the body if it's closed, and closes it if it's open. */
+	readonly toggle: () => void
+}
+
+/** Carries a panel's state to its parts. Read it with `usePanel`, not directly. */
+export const PanelContext = createContext<PanelContextValue | null>(null)
+```
+
+```tsx
+// components/Panel/Panel.tsx
+
+import { type FC, type ReactNode, useId, useMemo, useState } from 'react'
+
+import { PanelContext } from './PanelContext'
+
+/** What a parent passes to `Panel`. */
+export type PanelProps = {
+	/** The panel's parts, such as `PanelHeader` and `PanelBody`, in the order they should appear. */
+	readonly children: ReactNode
+	/** Whether the body shows at first. Later changes to this value are ignored. */
+	readonly isInitiallyOpen?: boolean
+}
+
+/**
+ * A titled box whose body can be collapsed.
+ *
+ * The root of a set of parts. Put `PanelHeader` and `PanelBody` inside it, and anything else the
+ * panel needs. It decides nothing about what the header or the body contain.
+ */
+export const Panel: FC<PanelProps> = ({ children, isInitiallyOpen = true }) => {
+	const [isOpen, setIsOpen] = useState(isInitiallyOpen)
+	const bodyId = useId()
+
+	const value = useMemo(
+		() => ({
+			isOpen,
+			bodyId,
+			toggle: () => {
+				setIsOpen((previous) => !previous)
+			},
+		}),
+		[isOpen, bodyId],
+	)
+
+	return (
+		<section>
+			<PanelContext value={value}>{children}</PanelContext>
+		</section>
+	)
+}
+```
+
+```ts
+// components/Panel/usePanel.ts
+
+import { use } from 'react'
+
+import { PanelContext, type PanelContextValue } from './PanelContext'
+
+/** What `usePanel` returns. */
+export type UsePanelResult = PanelContextValue
+
+/**
+ * Gives a part the state of the `Panel` it's inside.
+ *
+ * Use it to write a part the `Panel` folder doesn't have.
+ *
+ * @throws {@link Error} if the component isn't inside a `Panel`.
+ */
+export const usePanel = (): UsePanelResult => {
+	const value = use(PanelContext)
+
+	if (value === null) {
+		throw new Error('usePanel must be used inside <Panel>')
+	}
+
+	return value
+}
+```
+
+```tsx
+// components/Panel/PanelToggle.tsx
+
+import type { FC } from 'react'
+
+import { usePanel } from './usePanel'
+
+/** A button that collapses or expands the body of the `Panel` it's inside. */
+export const PanelToggle: FC = () => {
+	const { isOpen, bodyId, toggle } = usePanel()
+
+	return (
+		<button type="button" aria-expanded={isOpen} aria-controls={bodyId} onClick={toggle}>
+			{isOpen ? 'Collapse' : 'Expand'}
+		</button>
+	)
+}
+```
+
+```tsx
+// components/Panel/PanelBody.tsx
+
+import type { FC, ReactNode } from 'react'
+
+import { usePanel } from './usePanel'
+
+/** What a parent passes to `PanelBody`. */
+export type PanelBodyProps = {
+	/** The panel's main content. It stays mounted while the panel is collapsed. */
+	readonly children: ReactNode
+}
+
+/** The part of a `Panel` that collapses. */
+export const PanelBody: FC<PanelBodyProps> = ({ children }) => {
+	const { isOpen, bodyId } = usePanel()
+
+	return (
+		<div id={bodyId} hidden={!isOpen}>
+			{children}
+		</div>
+	)
+}
+```
+
+```ts
+// components/Panel/index.ts
+
+export { Panel, type PanelProps } from './Panel'
+export { PanelBody, type PanelBodyProps } from './PanelBody'
+export { PanelHeader, type PanelHeaderProps } from './PanelHeader'
+export { PanelTitle, type PanelTitleProps } from './PanelTitle'
+export { PanelToggle } from './PanelToggle'
+export { usePanel, type UsePanelResult } from './usePanel'
+```
+
+`PanelHeader` and `PanelTitle` only wrap their `children` in a `header` and an `h2`. One context is enough here, because every part that reads it draws `isOpen`.
+
+```tsx
+// features/checkout/ShippingPanel/ShippingPanel.tsx
+
+import type { FC } from 'react'
+
+import { Panel, PanelBody, PanelHeader, PanelTitle, PanelToggle } from '@/components/Panel'
+
+import { ShippingForm } from './ShippingForm'
+
+/** What a parent passes to `ShippingPanel`. */
+export type ShippingPanelProps = {
+	/** Called when the user dismisses the panel. */
+	readonly onClose: () => void
+}
+
+/** The shipping step of checkout, in a panel the user can collapse or dismiss. */
+export const ShippingPanel: FC<ShippingPanelProps> = ({ onClose }) => {
+	return (
+		<Panel>
+			<PanelHeader>
+				<PanelTitle>Shipping</PanelTitle>
+				<PanelToggle />
+				<button type="button" onClick={onClose}>
+					Close
+				</button>
+			</PanelHeader>
+			<PanelBody>
+				<ShippingForm />
+			</PanelBody>
+		</Panel>
+	)
+}
+```
+
+The close button is the caller's own. `Panel` didn't have to change to allow it.
+
+Don't:
+
+```tsx
+// components/Panel.tsx
+
+import { type FC, type ReactNode, useState } from 'react'
+
+/** What a parent passes to `Panel`. */
+export type PanelProps = {
+	/** The panel's heading. */
+	readonly title: string
+	/** The panel's main content. */
+	readonly children: ReactNode
+	/** Whether the user can collapse the body. */
+	readonly isCollapsible?: boolean
+	/** Whether to show a close button in the header. */
+	readonly showCloseButton?: boolean
+	/** Called when the user presses the close button. */
+	readonly onClose?: () => void
+	/** Label for an extra button in the header. */
+	readonly headerActionLabel?: string
+	/** Called when the user presses the extra button. */
+	readonly onHeaderAction?: () => void
+	/** Text for a footer under the body. */
+	readonly footerText?: string
+}
+
+/** A titled box, with an optional collapse button, close button, header action and footer. */
+export const Panel: FC<PanelProps> = ({
+	title,
+	children,
+	isCollapsible = false,
+	showCloseButton = false,
+	onClose,
+	headerActionLabel,
+	onHeaderAction,
+	footerText,
+}) => {
+	const [isOpen, setIsOpen] = useState(true)
+
+	return (
+		<section>
+			<header>
+				<h2>{title}</h2>
+				{headerActionLabel ? (
+					<button type="button" onClick={onHeaderAction}>
+						{headerActionLabel}
+					</button>
+				) : null}
+				{isCollapsible ? (
+					<button type="button" onClick={() => setIsOpen(!isOpen)}>
+						{isOpen ? 'Collapse' : 'Expand'}
+					</button>
+				) : null}
+				{showCloseButton ? (
+					<button type="button" onClick={onClose}>
+						Close
+					</button>
+				) : null}
+			</header>
+			{isOpen ? <div>{children}</div> : null}
+			{footerText ? <footer>{footerText}</footer> : null}
+		</section>
+	)
+}
+```
+
+Problems with this version:
+
+- Six of the eight props exist only to show or fill in a region. Each new caller with a new need adds another prop, and another branch in `Panel`.
+- Props that only work together aren't tied together. `showCloseButton` without `onClose` type-checks, and renders a button that does nothing.
+- A caller can't change the order of the header's buttons, or put anything else in the header, without a change to the shared component.
+- The body is removed from the tree when the panel collapses, so anything the user typed in it is lost (see [Tree Shape](react-rendering.md#tree-shape)).

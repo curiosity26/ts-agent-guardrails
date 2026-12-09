@@ -31,7 +31,8 @@ FILES = {
     "typescript-testing.md": ("TypeScript: testing tools", ["Testing in TypeScript"]),
     "typescript-lint.md": ("TypeScript: suggested lint rules", ["Suggested Lint Rules for TypeScript"]),
     "react-components.md": ("React: components", [
-        "Layout Additions for React", "Component Files", "Function Components", "Decomposition"]),
+        "Layout Additions for React", "Component Files", "Function Components", "Decomposition",
+        "Composition"]),
     "react-state-and-hooks.md": ("React: state and hooks", ["State Placement", "Hooks"]),
     "react-rendering.md": ("React: rendering", ["Rendering"]),
     "react-testing.md": ("React: testing components", ["Testing React Components"]),

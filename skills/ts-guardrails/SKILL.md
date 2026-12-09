@@ -39,7 +39,7 @@ Load these when the situation calls for them:
 | [references/modules.md](references/modules.md) | Creating, moving, or renaming files; imports and exports; project layout |
 | [references/typescript-testing.md](references/typescript-testing.md) | Writing tests in TypeScript, faking the network |
 | [references/typescript-lint.md](references/typescript-lint.md) | The user asks about lint rules, or asks you to set up or change the lint config |
-| [references/react-components.md](references/react-components.md) | Writing or splitting React components |
+| [references/react-components.md](references/react-components.md) | Writing or splitting React components; adding a prop to a shared component, or designing one |
 | [references/react-state-and-hooks.md](references/react-state-and-hooks.md) | Hooks, providers, data fetching, Suspense, error boundaries |
 | [references/react-rendering.md](references/react-rendering.md) | Adding a context, a subscription, a timer, a list, or state that more than one component reads; anything that changes often; a component that re-renders more than it should |
 | [references/react-testing.md](references/react-testing.md) | Testing React components |

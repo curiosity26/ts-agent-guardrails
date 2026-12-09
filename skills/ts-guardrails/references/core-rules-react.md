@@ -8,6 +8,7 @@ These rules apply to every React or React Native change. Paths are relative to t
 - A child component used by one parent lives in that parent's folder.
 - A named region of JSX (a title bar, a toolbar, a footer) becomes a named component.
 - Each component calls the hooks whose results it uses. A parent doesn't call a hook only to pass its result down as props.
+- A shared component takes its content as `children` or element props, not as flags and data. Past two props that show, hide or fill in a region, split it into parts the caller puts together: one file and one named export for each part, never `Root.Part`.
 
 Details are in `references/react-components.md`.
 

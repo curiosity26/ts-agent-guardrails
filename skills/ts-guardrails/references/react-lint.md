@@ -24,4 +24,4 @@ The React rules with no off-the-shelf lint rule are also published from [eslint-
 
 One rule needs the whole project at once, so it's a CI check: a child used by one parent nests in that parent's folder (see [Decomposition](react-components.md#decomposition)). A script over the import graph can check it.
 
-Most of [Rendering](react-rendering.md#rendering) has no lint rule: where state lives, what a hook or a context bundles, and what a list passes to its rows. Check those in review.
+Most of [Rendering](react-rendering.md#rendering) has no lint rule: where state lives, what a hook or a context bundles, and what a list passes to its rows. Neither does [Composition](react-components.md#composition). Check those in review.
