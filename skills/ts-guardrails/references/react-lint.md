@@ -8,6 +8,8 @@ Like the [lint rules for TypeScript](typescript-lint.md#suggested-lint-rules-for
 
 - `react/function-component-definition`, configured for arrow functions: the component style (see [Function Components](react-components.md#function-components)).
 - `react-refresh/only-export-components`: flags extra non-component exports in component files.
+- `eslint-plugin-react-hooks`, with its recommended config: the Rules of Hooks, and the checks the React Compiler relies on. Those include `react-hooks/purity` (reading the clock or a random number while rendering), `react-hooks/refs`, `react-hooks/set-state-in-effect`, `react-hooks/set-state-in-render`, `react-hooks/static-components` (a component declared inside another), `react-hooks/immutability` and `react-hooks/unsupported-syntax`. Never turn one off with a comment: the compiler then skips that whole component (see [What the Compiler Doesn't Do](react-rendering.md#what-the-compiler-doesnt-do)).
+- `react/no-array-index-key`, `react/no-unstable-nested-components` and `react/display-name`: keys, components declared during render, and the name of a `memo()` component (see [List Rows](react-rendering.md#list-rows) and [Tree Shape](react-rendering.md#tree-shape)).
 - `eslint-plugin-testing-library` and `eslint-plugin-jest-dom`: Testing Library queries and matchers used the recommended way (see [Testing React Components](react-testing.md#testing-react-components)).
 
 The React rules with no off-the-shelf lint rule are also published from [eslint-guardrails](https://github.com/curiosity26/eslint-guardrails), one plugin for each:
@@ -21,3 +23,5 @@ The React rules with no off-the-shelf lint rule are also published from [eslint-
 | No module-level mutable state in UI code (see [State Placement](react-state-and-hooks.md#state-placement)) | [`@curiosity26/eslint-plugin-no-module-state`](https://www.npmjs.com/package/@curiosity26/eslint-plugin-no-module-state). Turn it on for component and hook files only |
 
 One rule needs the whole project at once, so it's a CI check: a child used by one parent nests in that parent's folder (see [Decomposition](react-components.md#decomposition)). A script over the import graph can check it.
+
+Most of [Rendering](react-rendering.md#rendering) has no lint rule: where state lives, what a hook or a context bundles, and what a list passes to its rows. Neither does [Composition](react-components.md#composition). Check those in review.

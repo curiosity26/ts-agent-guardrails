@@ -12,7 +12,7 @@ The rules come in three layers, from the most general to the most specific. A pr
 |---|---|---|
 | `testing` | Any project, in any language | Behavior-driven tests driven by user interactions, testing at the edges of a domain, test doubles, never weakening a check |
 | `typescript` | Any TypeScript project | Type safety without casts or suppressions, data boundaries, docblocks, modules, testing tools, suggested lint rules |
-| `react` | React and React Native apps | Components, state, hooks, component tests, React Native notes |
+| `react` | React and React Native apps | Components, state, hooks, rendering, component tests, React Native notes |
 
 ## How it reaches the agent
 
