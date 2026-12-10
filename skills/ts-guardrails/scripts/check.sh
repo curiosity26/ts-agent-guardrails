@@ -7,7 +7,10 @@
 #   --workspace NAME  in a workspace, check one package only, by its name or its folder
 #   --if-changed      exit at once if nothing relevant changed since the last passing run
 #
-# Run it from anywhere inside the project. Settings: .agents/ts-guardrails.env
+# The project is the folder this skill is installed in, so it can be run from anywhere.
+# Installed at the root of a repository, it checks the whole repository. Installed in one
+# package of a workspace, or in a subfolder, it checks that folder and nothing outside it.
+# Settings: .agents/ts-guardrails.env in the project.
 # Steps: guards, typecheck, lint (findings on changed lines), suppressions, test.
 # Linting is optional: the lint step runs the project's own linter and is left out
 # when the project has none. It uses only ESLint options that every version accepts.
@@ -20,14 +23,26 @@
 # package, unless the root package.json has its own script for the step, which then
 # runs instead. Lint does the same when the ESLint configs are in the packages.
 #
+# A package's own files win over the project's. With its own .agents/ts-guardrails.layers
+# that leaves out "typescript", the TypeScript steps skip it. With its own
+# .agents/ts-guardrails.env, its type-check and test commands come from there. With its
+# own install of this skill, that copy checks it, and the result is the "nested" step.
+#
 # Exit status: 0 = all required steps passed, 1 = a step failed, 2 = could not run.
 
 set -o pipefail
 
 die() { echo "check.sh: $*" >&2; exit 2; }
 
-here=$(cd "$(dirname "$0")" && pwd)
-root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$PWD
+here=$(cd "$(dirname "$0")" && pwd -P)
+# The skill sits in <project>/.agents/skills/<name>, or in another dot folder such as
+# .claude. Anywhere else, the project is the git repository, or the current folder.
+installed_re='^(.*)/[.][^/]+/skills/[^/]+/scripts$'
+if [[ $here =~ $installed_re ]]; then
+  root=${BASH_REMATCH[1]}
+else
+  root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$PWD
+fi
 cd "$root" || die "cannot cd to $root"
 
 env_file=.agents/ts-guardrails.env
@@ -53,7 +68,7 @@ while [ $# -gt 0 ]; do
     --workspace) [ $# -ge 2 ] || die "--workspace needs a package name or folder"; ws_only=$2; shift 2 ;;
     --workspace=*) ws_only=${1#*=}; shift ;;
     --if-changed) if_changed=1; shift ;;
-    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -77,17 +92,24 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   [ $has_base = 1 ] || [ "$base" = HEAD ] || die "unknown git ref for --base: $base"
 fi
 
+# Folders with their own install of this skill, one per line. Their files are theirs to check.
+nested_list=""
+
 # Changed (vs the diff base) and untracked files matching the given pathspecs, one per line.
 changed_files() {
   [ $in_git = 1 ] || return 0
   {
     if [ $has_base = 1 ]; then
-      git diff --name-only --diff-filter=ACMR "$base" -- "$@"
+      git diff --name-only --relative --diff-filter=ACMR "$base" -- "$@"
     else
       git ls-files --cached -- "$@"
     fi
     git ls-files --others --exclude-standard -- "$@"
-  } 2>/dev/null | grep -v -e '^node_modules/' -e '/node_modules/' | sort -u
+  } 2>/dev/null | grep -v -e '^node_modules/' -e '/node_modules/' |
+    awk -v list="$nested_list" '
+      BEGIN { count = split(list, nested, "\n") }
+      { for (i = 1; i <= count; i++) if (nested[i] != "" && index($0, nested[i] "/") == 1) next; print }
+    ' | sort -u
 }
 
 untracked_files() {
@@ -107,6 +129,9 @@ change_stamp() {
 
 if [ $in_git = 1 ]; then
   log_dir=$(git rev-parse --absolute-git-dir)/ts-guardrails
+  # A project inside a larger repository keeps its own logs and its own last-pass stamp.
+  git_prefix=$(git rev-parse --show-prefix)
+  [ -n "$git_prefix" ] && log_dir=$log_dir/$(printf '%s' "${git_prefix%/}" | tr '/ ' '__')
 else
   log_dir=${TMPDIR:-/tmp}/ts-guardrails-$(printf '%s' "$root" | cksum | cut -d' ' -f1)
 fi
@@ -150,20 +175,37 @@ run_logged() {  # log command-string
 }
 
 # ---- project facts ----------------------------------------------------------
-# The package manager: the one package.json names, else the one whose lockfile is here.
-pm_field=""
-if [ -f package.json ]; then
-  pm_field=$(node -e '
-    let name = ""
-    try { name = String(JSON.parse(require("fs").readFileSync("package.json", "utf8")).packageManager || "") } catch {}
-    process.stdout.write(name.split("@")[0])
-  ' 2>/dev/null)
+# Where the package manager's files and node_modules can be: this folder, then each folder
+# above it in the same repository. A workspace keeps them at its root.
+lookup_dirs=(.)
+if [ $in_git = 1 ]; then
+  cdup=$(git rev-parse --show-cdup)
+  above=..
+  while [ -n "$cdup" ]; do
+    lookup_dirs+=("$above")
+    above=$above/..
+    cdup=${cdup#../}
+  done
 fi
+
+# The package manager: the one package.json names, else the one whose lockfile is found.
+pm_field=""
 pm_locks=""
-[ -f pnpm-lock.yaml ] && pm_locks="$pm_locks pnpm"
-[ -f yarn.lock ] && pm_locks="$pm_locks yarn"
-{ [ -f bun.lock ] || [ -f bun.lockb ]; } && pm_locks="$pm_locks bun"
-{ [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; } && pm_locks="$pm_locks npm"
+for d in "${lookup_dirs[@]}"; do
+  if [ -z "$pm_field" ] && [ -f "$d/package.json" ]; then
+    pm_field=$(node -e '
+      let name = ""
+      try { name = String(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).packageManager || "") } catch {}
+      process.stdout.write(name.split("@")[0])
+    ' "$d/package.json" 2>/dev/null)
+  fi
+  if [ -z "$pm_locks" ]; then
+    [ -f "$d/pnpm-lock.yaml" ] && pm_locks="$pm_locks pnpm"
+    [ -f "$d/yarn.lock" ] && pm_locks="$pm_locks yarn"
+    { [ -f "$d/bun.lock" ] || [ -f "$d/bun.lockb" ]; } && pm_locks="$pm_locks bun"
+    { [ -f "$d/package-lock.json" ] || [ -f "$d/npm-shrinkwrap.json" ]; } && pm_locks="$pm_locks npm"
+  fi
+done
 pm_locks=${pm_locks# }
 case $pm_field in
   npm|yarn|pnpm|bun)
@@ -192,10 +234,17 @@ pkg_script() {  # prints the package.json script named $1, or nothing
   ' "$1" 2>/dev/null
 }
 
-find_bin() {  # prints a runnable path for the tool $1: the copy in the folder $2 if given, then the project's, then PATH
+local_bin() {  # prints the project's own copy of the tool $1: in the folder $2 if given, here, or a folder above
+  local d
   if [ -n "${2:-}" ] && [ -x "$2/node_modules/.bin/$1" ]; then echo "$2/node_modules/.bin/$1"; return; fi
-  if [ -x "node_modules/.bin/$1" ]; then echo "node_modules/.bin/$1"; return; fi
-  command -v "$1" 2>/dev/null
+  for d in "${lookup_dirs[@]}"; do
+    if [ -x "$d/node_modules/.bin/$1" ]; then echo "${d#./}/node_modules/.bin/$1"; return; fi
+  done
+  return 1
+}
+
+find_bin() {  # prints a runnable path for the tool $1: the project's own copy first, then PATH
+  local_bin "$@" || command -v "$1" 2>/dev/null
 }
 
 # Workspace packages, when the project is a workspace: folder, flags and name, in step.
@@ -225,6 +274,76 @@ if [ -n "$ws_only" ]; then
   ws_flags=("${ws_flags[$ws_pick]}")
   ws_names=("${ws_names[$ws_pick]}")
 fi
+
+ws_setting() {  # prints what the package in the folder $1 sets the variable $2 to in its own settings, or nothing
+  [ -f "$1/.agents/ts-guardrails.env" ] || return 0
+  (
+    unset "$2"
+    # shellcheck disable=SC1090
+    . "$1/.agents/ts-guardrails.env" >/dev/null 2>&1
+    printf '%s' "${!2:-}"
+  )
+}
+
+# A package's own files win over the project's.
+skill_name=$(basename "$(dirname "$here")")
+# A copy never hands a package to itself, and nesting stops long before it could loop.
+nested_depth=${GUARDRAILS_NESTED_DEPTH:-0}
+[ "$nested_depth" -lt 5 ] || die "checks are nested more than 5 deep. Is a copy of the skill installed inside itself?"
+nested_dirs=()
+nested_names=()
+nested_checks=()
+kept_dirs=()
+kept_flags=()
+kept_names=()
+ws_typecheck_cmds=()
+ws_test_cmds=()
+for i in "${!ws_dirs[@]}"; do
+  ws_dir=${ws_dirs[$i]}
+  # Its own install of this skill: that copy checks it.
+  ws_own=""
+  for d in .agents .claude; do
+    if [ -z "$ws_own" ] && [ -f "$ws_dir/$d/skills/$skill_name/scripts/check.sh" ] &&
+       ! [ "$ws_dir/$d/skills/$skill_name/scripts/check.sh" -ef "$here/check.sh" ]; then
+      ws_own=$ws_dir/$d/skills/$skill_name/scripts/check.sh
+    fi
+  done
+  if [ -n "$ws_own" ]; then
+    nested_dirs+=("$ws_dir")
+    nested_names+=("${ws_names[$i]}")
+    nested_checks+=("$ws_own")
+    nested_list="$nested_list$ws_dir
+"
+    continue
+  fi
+  # Its own settings: commands for the type-check and the tests, run in its folder.
+  ws_flag=${ws_flags[$i]}
+  ws_typecheck_cmd=$(ws_setting "$ws_dir" GUARDRAILS_TYPECHECK_CMD)
+  ws_test_cmd=$(ws_setting "$ws_dir" GUARDRAILS_TEST_CMD)
+  [ -n "$ws_typecheck_cmd" ] && ws_flag=${ws_flag}c
+  [ -n "$ws_test_cmd" ] && ws_flag=${ws_flag}t
+  # Its own layers: without "typescript", the TypeScript steps leave it out.
+  if [ -f "$ws_dir/.agents/ts-guardrails.layers" ] && ! grep -qw typescript "$ws_dir/.agents/ts-guardrails.layers"; then
+    ws_flag=$(printf '%s' "$ws_flag" | tr -d 'scle-')
+    ws_flag=${ws_flag:--}
+  fi
+  kept_dirs+=("$ws_dir")
+  kept_flags+=("$ws_flag")
+  kept_names+=("${ws_names[$i]}")
+  ws_typecheck_cmds+=("$ws_typecheck_cmd")
+  ws_test_cmds+=("$ws_test_cmd")
+done
+ws_total=${#ws_dirs[@]}
+ws_dirs=("${kept_dirs[@]}")
+ws_flags=("${kept_flags[@]}")
+ws_names=("${kept_names[@]}")
+nested_args=(--base "$base")
+[ $lint_all = 1 ] && nested_args+=(--lint-all)
+# --workspace on a package with its own install: that copy does the whole job.
+if [ -n "$ws_only" ] && [ ${#nested_dirs[@]} -gt 0 ]; then
+  exec env -u GUARDRAILS_TYPECHECK_CMD -u GUARDRAILS_LINT_CMD -u GUARDRAILS_TEST_CMD -u GUARDRAILS_LAYERS \
+    -u GUARDRAILS_DIFF_BASE GUARDRAILS_NESTED_DEPTH=$((nested_depth + 1)) "${nested_checks[0]}" "${nested_args[@]}"
+fi
 ws_count=${#ws_dirs[@]}
 ws_has() {  # true when any selected package has the flag $1
   local flags
@@ -240,8 +359,7 @@ scoped_ts_specs=("${ts_specs[@]}")
 if has_layer typescript; then
   tsc_bin=$(find_bin tsc)
   # Only the project's own ESLint: a global one wouldn't have the project's plugins.
-  eslint_bin=
-  [ -x node_modules/.bin/eslint ] && eslint_bin=node_modules/.bin/eslint
+  eslint_bin=$(local_bin eslint)
   # Any ESLint config counts: flat config (ESLint 9 and later) or .eslintrc (ESLint 8 and earlier).
   eslint_config=
   for f in eslint.config.js eslint.config.mjs eslint.config.cjs eslint.config.ts eslint.config.mts eslint.config.cts \
@@ -304,7 +422,7 @@ if has_layer typescript; then
   fi
   if [ -z "$typecheck_cmd" ] && [ $typecheck_packages = 0 ]; then
     if [ -n "$(pkg_script typecheck)" ]; then typecheck_cmd="$pm run typecheck"
-    elif [ -n "$tsc_bin" ]; then typecheck_cmd="\"$tsc_bin\" --noEmit --pretty false"
+    elif [ -n "$tsc_bin" ] && [ -f tsconfig.json ]; then typecheck_cmd="\"$tsc_bin\" --noEmit --pretty false"
     fi
   fi
   if [ $typecheck_packages = 1 ]; then
@@ -315,8 +433,9 @@ if has_layer typescript; then
       ws_dir=${ws_dirs[$i]}
       case ${ws_flags[$i]} in
         *c*)
-          # The package's own script runs in its folder, so its error paths get the folder put back.
-          ws_cmd="cd \"$ws_dir\" && $pm run typecheck" ;;
+          # The package's own command or script runs in its folder, so its error paths get the folder put back.
+          if [ -n "${ws_typecheck_cmds[$i]}" ]; then ws_cmd="cd \"$ws_dir\" && ${ws_typecheck_cmds[$i]}"
+          else ws_cmd="cd \"$ws_dir\" && $pm run typecheck"; fi ;;
         *s*)
           ws_tsc=$(find_bin tsc "$ws_dir")
           [ -n "$ws_tsc" ] || continue
@@ -340,6 +459,8 @@ if has_layer typescript; then
       n=$(grep -c 'error TS[0-9]' "$log_dir/typecheck.log")
       record typecheck FAIL "$n type error(s) in: $tc_failed" "$log_dir/typecheck.log"
     fi
+  elif [ -z "$typecheck_cmd" ] && [ -n "$tsc_bin" ]; then
+    record typecheck SKIP "no tsconfig.json and no \"typecheck\" script (add one, or set GUARDRAILS_TYPECHECK_CMD)"
   elif [ -z "$typecheck_cmd" ]; then
     record typecheck SKIP "TypeScript not found (install it, or set GUARDRAILS_TYPECHECK_CMD)"
   elif run_logged "$log_dir/typecheck.log" "$typecheck_cmd"; then
@@ -397,10 +518,9 @@ if has_layer typescript; then
         bash -c "$ws_cmd" >>"$log_dir/lint.log" 2>&1 || lint_script_failed="${lint_script_failed:+$lint_script_failed, }${ws_names[$i]}"
         continue
       fi
-      # Only the project's own ESLint: the package's copy, else the one at the root.
-      ws_eslint=""
-      if [ -x "$ws_dir/node_modules/.bin/eslint" ]; then ws_eslint=$root/$ws_dir/node_modules/.bin/eslint
-      elif [ -x node_modules/.bin/eslint ]; then ws_eslint=$root/node_modules/.bin/eslint; fi
+      # Only the project's own ESLint: the package's copy, else one from the folders above it.
+      ws_eslint=$(local_bin eslint "$ws_dir")
+      [ -n "$ws_eslint" ] && ws_eslint=$root/$ws_eslint
       if [ -z "$ws_eslint" ]; then
         lint_missing="${lint_missing:+$lint_missing, }${ws_names[$i]}"
         continue
@@ -534,7 +654,8 @@ if [ $test_packages = 1 ]; then
       *) test_without=$((test_without + 1)); continue ;;
     esac
     test_ran=$((test_ran + 1))
-    ws_cmd="cd \"${ws_dirs[$i]}\" && $pm_test"
+    if [ -n "${ws_test_cmds[$i]}" ]; then ws_cmd="cd \"${ws_dirs[$i]}\" && ${ws_test_cmds[$i]}"
+    else ws_cmd="cd \"${ws_dirs[$i]}\" && $pm_test"; fi
     printf '== %s (%s)\n$ %s\n' "${ws_dirs[$i]}" "${ws_names[$i]}" "$ws_cmd" >>"$log_dir/test.log"
     CI=${CI:-1} bash -c "$ws_cmd" >>"$log_dir/test.log" 2>&1 || test_failed="${test_failed:+$test_failed, }${ws_names[$i]}"
   done
@@ -555,11 +676,39 @@ else
   record test FAIL "$test_cmd" "$log_dir/test.log"
 fi
 
+# ---- nested: packages with their own install are checked by that copy ---------
+if [ ${#nested_dirs[@]} -gt 0 ]; then
+  : >"$log_dir/nested.log"
+  nested_failed=""
+  nested_unverified=""
+  for i in "${!nested_dirs[@]}"; do
+    printf '== %s (%s): its own check\n' "${nested_dirs[$i]}" "${nested_names[$i]}" >>"$log_dir/nested.log"
+    # The commands and layers set for this run are this project's, not the package's.
+    env -u GUARDRAILS_TYPECHECK_CMD -u GUARDRAILS_LINT_CMD -u GUARDRAILS_TEST_CMD -u GUARDRAILS_LAYERS \
+      -u GUARDRAILS_DIFF_BASE GUARDRAILS_NESTED_DEPTH=$((nested_depth + 1)) \
+      "${nested_checks[$i]}" "${nested_args[@]}" >"$log_dir/nested.$i.log" 2>&1
+    nested_status=$?
+    cat "$log_dir/nested.$i.log" >>"$log_dir/nested.log"
+    if [ $nested_status != 0 ]; then
+      nested_failed="${nested_failed:+$nested_failed, }${nested_names[$i]}"
+    elif grep -q 'SKIP and WARN steps were not verified' "$log_dir/nested.$i.log"; then
+      nested_unverified="${nested_unverified:+$nested_unverified, }${nested_names[$i]}"
+    fi
+  done
+  if [ -n "$nested_failed" ]; then
+    record nested FAIL "the folder's own check failed in: $nested_failed" "$log_dir/nested.log"
+  elif [ -n "$nested_unverified" ]; then
+    record nested WARN "the folder's own check had SKIP or WARN steps in: $nested_unverified (run it there to see them)"
+  else
+    record nested PASS "${#nested_dirs[@]} folder(s) checked by their own install"
+  fi
+fi
+
 # ---- summary ----------------------------------------------------------------
 summary="layers: $layers; changes since $base"
 [ -f package.json ] && summary="$summary; package manager: $pm"
 if [ -n "$ws_only" ]; then summary="$summary; workspace: ${ws_names[0]}"
-elif [ $ws_count -gt 0 ]; then summary="$summary; $ws_count workspace packages"; fi
+elif [ $ws_total -gt 0 ]; then summary="$summary; $ws_total workspace packages"; fi
 echo "ts-guardrails check ($summary)"
 printf '%s' "$results" | while IFS='|' read -r step status note; do
   [ -n "$step" ] && printf '  %-10s %-5s %s\n' "$step" "$status" "$note"

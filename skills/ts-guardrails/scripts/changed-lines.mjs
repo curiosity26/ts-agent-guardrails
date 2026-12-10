@@ -25,7 +25,8 @@ const changedLines = (file, base) => {
 	}
 
 	try {
-		execFileSync('git', ['cat-file', '-e', `${base}:${file}`], { stdio: 'ignore' })
+		// "./" makes git read the path from the current folder, not from the top of the repository.
+		execFileSync('git', ['cat-file', '-e', `${base}:./${file}`], { stdio: 'ignore' })
 	} catch {
 		return null
 	}
