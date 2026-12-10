@@ -20,7 +20,8 @@ hook_rel=$skill_rel/scripts/stop-hook.sh
 version=$(tr -d '[:space:]' <"$repo/VERSION")
 
 all_tests="install layers setup_script clean_pass type_error cross_file_error lint_changed_lines suppressions \
-lint_is_optional guards tests_step if_changed_and_hook testing_only custom_commands"
+lint_is_optional guards tests_step if_changed_and_hook testing_only custom_commands \
+workspaces workspace_lint package_manager"
 
 keep=0
 selected=""
@@ -139,6 +140,51 @@ new_project() {
   git -C "$proj" init -q -b main
   run_install "$@" || return 1
   expect_status 0 || return 1
+  commit_all "initial"
+}
+
+# edit_json FILE CODE: changes a JSON file. CODE is JavaScript that changes the parsed value, j.
+edit_json() {
+  node -e '
+    const fs = require("fs")
+    const j = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+    eval(process.argv[2])
+    fs.writeFileSync(process.argv[1], JSON.stringify(j, null, 2) + "\n")
+  ' "$1" "$2"
+}
+
+# new_workspace NAME: a committed npm workspace of two packages, with the package installed.
+# Each package has its own tsconfig.json and "test" script. The root has neither.
+new_workspace() {
+  proj="$work/$1"
+  local name
+  mkdir -p "$proj"
+  printf '{ "name": "ws", "private": true, "workspaces": ["packages/*"] }\n' >"$proj/package.json"
+  printf 'node_modules/\n' >"$proj/.gitignore"
+  for name in core web; do
+    mkdir -p "$proj/packages/$name/src"
+    printf '{ "name": "@ws/%s", "private": true, "scripts": { "test": "exit 0" } }\n' "$name" >"$proj/packages/$name/package.json"
+    cat >"$proj/packages/$name/tsconfig.json" <<'EOF'
+{
+	"extends": "../../.agents/skills/ts-guardrails/assets/tsconfig.guardrails.json",
+	"compilerOptions": {
+		"noEmit": true,
+		"target": "ES2023",
+		"lib": ["ES2023"],
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"skipLibCheck": true,
+		"types": []
+	},
+	"include": ["src"]
+}
+EOF
+    printf 'export const %s = 1\n' "$name" >"$proj/packages/$name/src/index.ts"
+  done
+  git -C "$proj" init -q -b main
+  run_install || return 1
+  expect_status 0 || return 1
+  expect_output "every package's tsconfig.json" || return 1
   commit_all "initial"
 }
 
@@ -567,6 +613,180 @@ test_custom_commands() {
   run_check --base no-such-ref
   expect_status 2 || return 1
   expect_output 'unknown git ref'
+}
+
+test_workspaces() {
+  new_workspace "workspace" || return 1
+
+  # Every package is checked, though the root has no tsconfig.json and no scripts.
+  run_check
+  expect_status 0 || return 1
+  expect_output '2 workspace packages' || return 1
+  expect_step guards PASS '2 package\(s\) have strict' || return 1
+  expect_step typecheck PASS '2 package\(s\)' || return 1
+  expect_step test PASS '2 package\(s\): npm test' || return 1
+
+  # A type error in one package fails, with the package's name and a path from the root.
+  echo "export const broken: number = 'x'" >"$proj/packages/web/src/broken.ts"
+  run_check
+  expect_status 1 || return 1
+  expect_step typecheck FAIL '1 type error\(s\) in: @ws/web' || return 1
+  expect_output '^packages/web/src/broken\.ts\(1,14\): error TS2322' || return 1
+
+  # A root tsconfig.json that only lists references checks nothing by itself.
+  # That must never turn the error into a pass.
+  printf '{ "files": [], "references": [{ "path": "packages/core" }, { "path": "packages/web" }] }\n' >"$proj/tsconfig.json"
+  run_check
+  expect_status 1 || return 1
+  expect_step typecheck FAIL '@ws/web' || return 1
+
+  # --workspace checks one package, named by its name or by its folder.
+  run_check --workspace @ws/core
+  expect_status 0 || return 1
+  expect_output 'workspace: @ws/core' || return 1
+  expect_step typecheck PASS '1 package\(s\)' || return 1
+  run_check --workspace packages/web
+  expect_status 1 || return 1
+  run_check --workspace nope
+  expect_status 2 || return 1
+  expect_output 'no workspace package named nope' || return 1
+  rm "$proj/packages/web/src/broken.ts" "$proj/tsconfig.json"
+
+  # A package's own "typecheck" script runs in its folder. Its error paths still start at the root.
+  edit_json "$proj/packages/core/package.json" 'j.scripts.typecheck = "tsc --noEmit --pretty false"'
+  echo "export const broken: number = 'x'" >"$proj/packages/core/src/broken.ts"
+  run_check
+  expect_status 1 || return 1
+  expect_step typecheck FAIL '1 type error\(s\) in: @ws/core' || return 1
+  expect_output '^packages/core/src/broken\.ts\(1,14\): error TS2322' || return 1
+  rm "$proj/packages/core/src/broken.ts"
+
+  # A failing test names its package. A package with no "test" script is counted, not run.
+  edit_json "$proj/packages/web/package.json" 'j.scripts.test = "exit 1"'
+  run_check
+  expect_status 1 || return 1
+  expect_step test FAIL 'failed in: @ws/web' || return 1
+  edit_json "$proj/packages/web/package.json" 'delete j.scripts.test'
+  run_check
+  expect_status 0 || return 1
+  expect_step test PASS '1 package\(s\): npm test; 1 without a "test" script' || return 1
+
+  # The root's own scripts take over from the packages. The guards still read each package.
+  edit_json "$proj/package.json" 'j.scripts = { typecheck: "echo root-typecheck", test: "echo root-test" }'
+  run_check
+  expect_status 0 || return 1
+  expect_step typecheck PASS 'npm run typecheck' || return 1
+  expect_step test PASS 'npm test' || return 1
+  expect_step guards PASS '2 package' || return 1
+
+  # pnpm keeps its list of packages in pnpm-workspace.yaml.
+  edit_json "$proj/package.json" 'delete j.workspaces; delete j.scripts'
+  printf 'packages:\n  - "packages/*"\n' >"$proj/pnpm-workspace.yaml"
+  run_check
+  expect_status 0 || return 1
+  expect_output '2 workspace packages' || return 1
+  expect_step typecheck PASS '2 package\(s\)' || return 1
+
+  # The globs a workspace can use: one level, any depth, part of a name, and exclusions.
+  # node_modules is never searched, and a folder with no package.json is not a package.
+  proj="$work/workspace globs"
+  local folder
+  for folder in apps/api apps/site/admin "tools/cli one" tools/cli-two tools/other apps/api/node_modules/dep; do
+    mkdir -p "$proj/$folder"
+    printf '{ "name": "%s" }\n' "${folder##*/}" >"$proj/$folder/package.json"
+  done
+  mkdir -p "$proj/apps/empty"
+  printf '{ "workspaces": { "packages": ["apps/**", "tools/cli*", "!tools/cli-two"] } }\n' >"$proj/package.json"
+  last="workspaces.mjs"
+  out=$(cd "$proj" && node "$repo/skills/ts-guardrails/scripts/workspaces.mjs" | cut -f 1,3 | tr '\t\n' '=,')
+  [ "$out" = "apps/api=api,apps/site/admin=admin,tools/cli one=cli one," ] || fail "workspaces.mjs listed: $out"
+}
+
+test_workspace_lint() {
+  new_workspace "workspace lint" || return 1
+  # Each package has its own ESLint config and the root has none. ESLint is installed at the root.
+  mkdir -p "$proj/node_modules/.bin"
+  cp "$repo/tests/stub-eslint.mjs" "$proj/node_modules/.bin/eslint"
+  chmod +x "$proj/node_modules/.bin/eslint"
+  echo 'export default []' >"$proj/packages/core/eslint.config.mjs"
+  echo 'export default []' >"$proj/packages/web/eslint.config.mjs"
+  echo 'export const legacy = 1 // LINT-ERROR(old-rule)' >"$proj/packages/web/src/legacy.ts"
+  commit_all "lint configs, and legacy code with a finding"
+
+  run_check
+  expect_status 0 || return 1
+  expect_step lint PASS 'no changed TypeScript files' || return 1
+
+  # A finding on a changed line in one package fails, with a path from the root. An old
+  # finding in another package's changed file is counted and left alone.
+  echo 'export const bad = 2 // LINT-ERROR(new-rule)' >>"$proj/packages/core/src/index.ts"
+  echo 'export const fine = 3' >>"$proj/packages/web/src/legacy.ts"
+  run_check
+  expect_status 1 || return 1
+  expect_step lint FAIL '1 ESLint error\(s\) on changed lines; 1 pre-existing' || return 1
+  expect_output 'packages/core/src/index\.ts:2:1 +new-rule' || return 1
+  refute_output 'old-rule' || return 1
+
+  # --workspace looks at one package's changes only.
+  run_check --workspace @ws/web
+  expect_status 0 || return 1
+  expect_step lint PASS '1 pre-existing finding' || return 1
+
+  # --lint-all counts every finding in every package.
+  run_check --lint-all
+  expect_status 1 || return 1
+  expect_step lint FAIL '2 ESLint error\(s\) in the project' || return 1
+
+  # A package's "lint" script is used when the package has no ESLint config.
+  rm "$proj/packages/web/eslint.config.mjs"
+  edit_json "$proj/packages/web/package.json" 'j.scripts.lint = "exit 1"'
+  run_check --workspace @ws/web
+  expect_status 1 || return 1
+  expect_step lint FAIL 'npm run lint failed in: @ws/web' || return 1
+
+  # A config with no ESLint installed anywhere is reported, not passed over.
+  rm -r "$proj/node_modules"
+  run_check --workspace @ws/core
+  expect_step lint SKIP "ESLint isn't installed for: @ws/core"
+}
+
+test_package_manager() {
+  new_project "package manager" || return 1
+  run_check
+  expect_status 0 || return 1
+  expect_output 'package manager: npm\)' || return 1
+
+  # The lockfile says which. The test command is set here so yarn and pnpm needn't be installed.
+  : >"$proj/yarn.lock"
+  run_check GUARDRAILS_TEST_CMD=true
+  expect_status 0 || return 1
+  expect_output 'package manager: yarn\)' || return 1
+  refute_output '^  pm ' || return 1
+
+  # Two lockfiles is a warning, and a failure under GUARDRAILS_STRICT.
+  : >"$proj/pnpm-lock.yaml"
+  run_check GUARDRAILS_TEST_CMD=true
+  expect_status 0 || return 1
+  expect_step pm WARN 'more than one package manager \(pnpm yarn\); using pnpm' || return 1
+  run_check GUARDRAILS_TEST_CMD=true GUARDRAILS_STRICT=1
+  expect_status 1 || return 1
+
+  # "packageManager" in package.json decides, and settles the warning.
+  edit_json "$proj/package.json" 'j.packageManager = "yarn@4.5.0"'
+  run_check GUARDRAILS_TEST_CMD=true
+  expect_status 0 || return 1
+  expect_output 'package manager: yarn\)' || return 1
+  refute_output '^  pm ' || return 1
+
+  # It warns when the only lockfile belongs to another package manager.
+  rm "$proj/yarn.lock"
+  run_check GUARDRAILS_TEST_CMD=true
+  expect_step pm WARN 'names yarn as the package manager, but the lockfile is for pnpm' || return 1
+
+  # --workspace means nothing outside a workspace.
+  run_check --workspace anything
+  expect_status 2 || return 1
+  expect_output '--workspace needs a workspace'
 }
 
 # ---- runner -------------------------------------------------------------------

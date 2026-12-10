@@ -54,4 +54,6 @@ Details are in `references/modules.md`.
 
 Before writing code, find the project's TypeScript version, `tsconfig.json` settings, package manager, test runner, and lint config. Match them. Don't change `tsconfig.json`, the lint config, or `package.json` dependencies to make your change pass.
 
+The package manager is the one named in `packageManager` in `package.json`, or else the one whose lockfile is in the project. Run only that one, and never add a second lockfile. In a workspace, run a package's scripts from that package's folder, and add a dependency to the package that uses it, not to the root.
+
 The project's own lint config decides which lint rules apply. The lint rules in `references/typescript-lint.md` are suggestions for the team, not something to add on your own.

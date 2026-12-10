@@ -35,6 +35,7 @@ skills/ts-guardrails/         the Agent Skill, vendored into each project as-is
   references/                 core rules for each layer, diagnostics, and the guide's sections
   scripts/check.sh            the definition of done
   scripts/changed-lines.mjs   keeps only the findings on changed lines
+  scripts/workspaces.mjs      lists a workspace's packages for the other scripts
   scripts/stop-hook.sh        Claude Code Stop hook
   scripts/setup.sh            wires the skill into the project it is installed in
   assets/tsconfig.guardrails.json
@@ -162,10 +163,21 @@ Skill discovery paths still differ between agents and versions. Check each vendo
 
 ## The check
 
+Ask the agent to run it and report the result, in an agent that can invoke a skill by name, such as Claude Code:
+
+```
+/ts-guardrails check
+```
+
+`/ts-guardrails check --base origin/main`, `/ts-guardrails check --lint-all` and `/ts-guardrails check --workspace web` pass those options on. The agent reports each step as printed and changes no code. If a step fails, it asks before fixing anything.
+
+Or run the script yourself:
+
 ```bash
 .agents/skills/ts-guardrails/scripts/check.sh                     # changes since HEAD
 .agents/skills/ts-guardrails/scripts/check.sh --base origin/main  # in CI: "changed" means vs main
 .agents/skills/ts-guardrails/scripts/check.sh --lint-all          # lint the whole project
+.agents/skills/ts-guardrails/scripts/check.sh --workspace web     # one package of a workspace
 ```
 
 If a skills CLI put the skill under `.claude/skills/`, the script is at `.claude/skills/ts-guardrails/scripts/check.sh`.
@@ -185,7 +197,27 @@ The summary prints PASS, FAIL, SKIP, or WARN for each step, and the exit status 
 
 Projects with only the `testing` layer run the test step alone.
 
-The defaults are the `typecheck` script in `package.json` if there is one (otherwise `tsc --noEmit`), the project's linter as described above, and the `test` script run with the project's package manager (npm, pnpm, yarn, or bun, by lockfile). Override any of them in `.agents/ts-guardrails.env` with `GUARDRAILS_TYPECHECK_CMD`, `GUARDRAILS_LINT_CMD`, and `GUARDRAILS_TEST_CMD`. A custom lint command runs as given, without the changed-lines filter.
+The defaults are the `typecheck` script in `package.json` if there is one (otherwise `tsc --noEmit`), the project's linter as described above, and the `test` script run with the project's package manager. Override any of them in `.agents/ts-guardrails.env` with `GUARDRAILS_TYPECHECK_CMD`, `GUARDRAILS_LINT_CMD`, and `GUARDRAILS_TEST_CMD`. A custom lint command runs as given, without the changed-lines filter.
+
+### Package manager
+
+The package manager is the one named in `packageManager` in `package.json`. Without that field, it is the one whose lockfile is in the project: pnpm, yarn, bun, then npm. The summary's first line says which was chosen. Lockfiles for two package managers, or a lockfile that doesn't match `packageManager`, add a `pm` step with WARN.
+
+### Workspaces
+
+The check understands npm, yarn, pnpm and bun workspaces. It reads the packages from `workspaces` in the root `package.json`, or from `pnpm-workspace.yaml`. Run it from anywhere in the repository; it always checks from the root.
+
+| Step | In a workspace |
+|---|---|
+| guards | Every package with a `tsconfig.json` has to have `strict` and `noUncheckedIndexedAccess` |
+| typecheck | Each package's `typecheck` script, or `tsc --noEmit` on its `tsconfig.json`. Error paths start at the root |
+| lint | The root's ESLint config if there is one. Otherwise each package's own config, or its `lint` script |
+| test | Each package's `test` script |
+
+- **The root's scripts win.** A `typecheck`, `lint` or `test` script in the root `package.json` runs instead of the packages' own, and so does a command in the settings file.
+- **A root `tsconfig.json` is not type-checked by itself in a workspace.** It is usually a list of references or a base for the packages, and checks nothing. TypeScript files at the root that belong to no package are only covered by a root `typecheck` script.
+- **`--workspace NAME` checks one package**, named by its name or its folder, and counts only that package's changes for lint and suppressions. It runs the package's own scripts even when the root has scripts.
+- **Layers are for the whole repository.** A workspace with a React app and a plain Node package gets the React rules in both.
 
 Requirements: bash, git, and Node.js 18+. The type-check step needs TypeScript. The ESLint path only uses `--format json`, which every ESLint version accepts, and it uses the copy of ESLint in the project's `node_modules`.
 
@@ -208,11 +240,14 @@ With `--claude-hook`, Claude runs `check.sh --if-changed` before it finishes a t
 - a project with only the `testing` layer runs the test step alone;
 - custom commands work;
 - `install.sh` keeps existing `AGENTS.md`, `CLAUDE.md`, and `settings.json` content, re-running it changes nothing, an update keeps the project's layers, and replacing a locally edited skill needs `--force`;
+- in a workspace, every package is checked with no scripts at the root, a type error names its package with a path from the root, a root `tsconfig.json` that only lists references doesn't turn an error into a pass, `--workspace` checks one package, and the root's scripts win when it has them;
+- with the ESLint configs in the packages, findings on changed lines count across packages, and a config with no ESLint installed is a SKIP;
+- the package manager comes from `packageManager`, then the lockfile, with a warning when they disagree or there are two lockfiles;
 - `setup.sh`, run on a skill folder that something else put in the project, leaves the project exactly as `install.sh` does, works when the skill is in `.claude/skills/` instead, restores the scripts' executable bits, and refuses a skill that is outside the project.
 
-Those tests use a stand-in for ESLint (`tests/stub-eslint.mjs`) that prints ESLint's JSON format, so they need no packages. The real ESLint 10 was checked by hand to accept the options the check passes. The `skills` CLI, version 1.10.1, was checked by hand too: installed for Claude Code alone and for Claude Code with Codex, followed by `setup.sh`. The `/ts-guardrails setup` argument was tried by hand in Claude Code.
+Those tests use a stand-in for ESLint (`tests/stub-eslint.mjs`) that prints ESLint's JSON format, so they need no packages. The real ESLint 10 was checked by hand to accept the options the check passes. The `skills` CLI, version 1.10.1, was checked by hand too: installed for Claude Code alone and for Claude Code with Codex, followed by `setup.sh`. The `/ts-guardrails setup` and `/ts-guardrails check` arguments were tried by hand in Claude Code. Workspaces were checked by hand with yarn 1.22 and pnpm 7.5, set up by those tools.
 
-**Not tested**: real ESLint 8 and 9 runs, Windows, pnpm, yarn and bun projects, monorepos, installing from GitHub by name with a skills CLI, and the `setup` argument in agents other than Claude Code.
+**Not tested**: real ESLint 8 and 9 runs, Windows, bun, yarn 2 and later, a project that sits in a subfolder of a larger repository, installing from GitHub by name with a skills CLI, and the `setup` and `check` arguments in agents other than Claude Code.
 
 ## Development
 
