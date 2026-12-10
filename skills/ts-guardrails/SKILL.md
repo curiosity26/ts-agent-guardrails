@@ -3,7 +3,7 @@ name: ts-guardrails
 description: Rules, references, and a verification script for writing, fixing, reviewing, and testing code, with layers for any project (testing practices), TypeScript, and React. Covers responding to tsc and ESLint errors without casts, any, non-null assertions, or suppression comments; type guards and data boundaries; discriminated unions and exhaustive switches; TSDoc docblocks; module and import rules; behavior-driven tests driven by user interactions; and React components, state, hooks, and rendering. Use whenever you edit .ts, .tsx, .mts, or .cts files, when a type-check, lint, or test run fails, when writing or changing tests in any language, or when reviewing such changes.
 compatibility: scripts/check.sh needs bash, git, and Node.js 18+. The type-check step needs TypeScript. The lint step is optional and runs whatever linter the project already has.
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # TypeScript guardrails
@@ -36,9 +36,26 @@ The word after `setup` names the layers. Each choice includes the ones before it
 - Pass on any options the user adds: `--claude-hook`, `--no-claude` or `--copy`.
 - Afterwards, tell the user which layers the script reported, and repeat its "Next steps" as printed.
 
+## Check
+
+When the user invokes this skill with `check`, as in `/ts-guardrails check`, they are asking you to run the check and tell them the result. Run `scripts/check.sh` from the project root (the path is relative to this skill folder). That is the whole task. Don't go on to the workflow below, and don't change any code.
+
+| The user says | What it checks | Option to pass |
+|---|---|---|
+| `check` | Changes since the last commit | none |
+| `check --base origin/main` | Changes since that branch or commit | `--base` and the name they gave |
+| `check --lint-all` | The same, with every lint finding in the project counted, not only those on changed lines | `--lint-all` |
+| `check --workspace web` | One package of a workspace, named by its name or its folder | `--workspace` and the name they gave |
+
+- The type-check and the tests cover the whole project every time. Only the lint and suppression steps look at what changed.
+- In a workspace, the script checks every package and names the ones that failed. Use `--workspace` only when the user asks for one package.
+- Report every step's status exactly as printed, including SKIP and WARN, then the errors the script shows. SKIP and WARN mean "not verified", so never sum the result up as passing when one is there.
+- If the script says it could not run, say why, and don't call the project checked.
+- If a step failed, say what failed and ask whether to fix it. Fixing follows the workflow below.
+
 ## Workflow
 
-1. **Before editing**, find the project's TypeScript version, `tsconfig.json`, package manager, test runner, and lint config. Read the docblocks of the functions and types you're about to use or change.
+1. **Before editing**, find the project's TypeScript version, `tsconfig.json`, package manager, test runner, and lint config. In a workspace, find the package the files belong to and use that package's own. Read the docblocks of the functions and types you're about to use or change.
 2. **While editing**, follow the core rules for the project's layers. If the project's `AGENTS.md` already contains the `ts-guardrails` block, you have already read them. If it has no such block, the skill was installed without being set up: read the core rules for the layers that fit the project, and suggest setting it up (see [Setup](#setup)).
 3. **When a type-check, lint, or test run fails**, read [diagnostics](references/diagnostics.md) before you change code to make the error go away.
 4. **Before saying you're done**, run `scripts/check.sh` from the project root (the path is relative to this skill folder). Report every step's status exactly as printed, including SKIP and WARN.
@@ -66,8 +83,9 @@ Load these when the situation calls for them:
 
 ## Tooling
 
-- `scripts/check.sh` is the definition of done. It type-checks the whole project, runs the project's linter on your changes if it has one, looks for new suppression comments, and runs the tests. Run it with `--help` to see its options. Project settings live in `.agents/ts-guardrails.env`.
+- `scripts/check.sh` is the definition of done. It type-checks the whole project, runs the project's linter on your changes if it has one, looks for new suppression comments, and runs the tests. Run it with `--help` to see its options. Project settings live in `.agents/ts-guardrails.env`. The user can ask for it with `check` (see [Check](#check)).
 - `scripts/changed-lines.mjs` is the helper `check.sh` uses to keep only the findings on changed lines. You don't run it yourself.
+- `scripts/workspaces.mjs` is the helper that lists a workspace's packages for the other scripts. You don't run it yourself.
 - `scripts/stop-hook.sh` is a Claude Code `Stop` hook that runs the check before the agent finishes.
 - `scripts/setup.sh` wires the skill into the project it is installed in: the core rules block in `AGENTS.md`, the layers and settings files, and the Claude Code adapter. The package's installer runs it. After a skills CLI installs or updates the skill, it has to be run again, which the user asks for with `setup` (see [Setup](#setup)). Run it with `--help` to see its options.
 - `assets/tsconfig.guardrails.json` holds the required compiler options, for a project's `tsconfig.json` to extend.

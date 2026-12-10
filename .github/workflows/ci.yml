@@ -29,7 +29,9 @@ jobs:
           shellcheck --severity=warning install.sh skills/ts-guardrails/scripts/*.sh tests/*.sh
 
       - name: Check the scripts' syntax
-        run: node --check skills/ts-guardrails/scripts/changed-lines.mjs
+        run: |
+          node --check skills/ts-guardrails/scripts/changed-lines.mjs
+          node --check skills/ts-guardrails/scripts/workspaces.mjs
 
       - name: Validate the skill
         run: python3 tests/validate-skill.py

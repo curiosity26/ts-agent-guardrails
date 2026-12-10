@@ -201,9 +201,20 @@ echo
 echo "Done. Next steps:"
 step=1
 if has_layer typescript; then
-  cat <<EOF
+  # In a workspace the options go in each package, where the check looks for them.
+  if (cd "$proj" && node "$skill/scripts/workspaces.mjs" 2>/dev/null) | grep -q .; then
+    cat <<EOF
+  $step. Make every package's tsconfig.json have the required compiler options, by extending this
+     file from the package or from the base config the packages share:
+       $skill_rel/assets/tsconfig.guardrails.json
+EOF
+  else
+    cat <<EOF
   $step. Make tsconfig.json extend the required compiler options:
        "extends": "./$skill_rel/assets/tsconfig.guardrails.json"
+EOF
+  fi
+  cat <<EOF
   $((step + 1)). Optional: look through the suggested lint rules and adopt the ones your team wants:
        $skill_rel/references/typescript-lint.md
      This package installs no lint config. The check runs whatever linter the project already has.

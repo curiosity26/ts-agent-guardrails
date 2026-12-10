@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
 # ts-guardrails check: the definition of done for a change.
 #
-# Usage: check.sh [--base REF] [--lint-all] [--if-changed] [--help]
-#   --base REF     what counts as "changed": diff against REF (default HEAD; in CI, e.g. origin/main)
-#   --lint-all     lint the whole project; every finding counts
-#   --if-changed   exit at once if nothing relevant changed since the last passing run
+# Usage: check.sh [--base REF] [--lint-all] [--workspace NAME] [--if-changed] [--help]
+#   --base REF        what counts as "changed": diff against REF (default HEAD; in CI, e.g. origin/main)
+#   --lint-all        lint the whole project; every finding counts
+#   --workspace NAME  in a workspace, check one package only, by its name or its folder
+#   --if-changed      exit at once if nothing relevant changed since the last passing run
 #
 # Run it from anywhere inside the project. Settings: .agents/ts-guardrails.env
 # Steps: guards, typecheck, lint (findings on changed lines), suppressions, test.
 # Linting is optional: the lint step runs the project's own linter and is left out
 # when the project has none. It uses only ESLint options that every version accepts.
 # Projects installed with only the "testing" layer run the test step alone.
+#
+# The package manager is the one named in "packageManager" in package.json, else the
+# one whose lockfile is in the project: pnpm, yarn, bun, then npm.
+#
+# In a workspace (npm, yarn, pnpm or bun), guards, typecheck and test run in every
+# package, unless the root package.json has its own script for the step, which then
+# runs instead. Lint does the same when the ESLint configs are in the packages.
+#
 # Exit status: 0 = all required steps passed, 1 = a step failed, 2 = could not run.
 
 set -o pipefail
@@ -35,13 +44,16 @@ has_layer() { case " $layers " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 base=${GUARDRAILS_DIFF_BASE:-HEAD}
 lint_all=0
 if_changed=0
+ws_only=""
 while [ $# -gt 0 ]; do
   case $1 in
     --base) [ $# -ge 2 ] || die "--base needs a git ref"; base=$2; shift 2 ;;
     --base=*) base=${1#*=}; shift ;;
     --lint-all) lint_all=1; shift ;;
+    --workspace) [ $# -ge 2 ] || die "--workspace needs a package name or folder"; ws_only=$2; shift 2 ;;
+    --workspace=*) ws_only=${1#*=}; shift ;;
     --if-changed) if_changed=1; shift ;;
-    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -86,7 +98,7 @@ untracked_files() {
 # Fingerprint of the current changes, so --if-changed can skip repeat runs.
 change_stamp() {
   {
-    printf 'layers=%s base=%s\n' "$layers" "$base"
+    printf 'layers=%s base=%s workspace=%s\n' "$layers" "$base" "$ws_only"
     [ $has_base = 1 ] && git diff --binary "$base" -- "${watch_specs[@]}"
     untracked_files "${watch_specs[@]}" |
       while IFS= read -r f; do printf '%s\n' "$f"; cat "$f"; done
@@ -138,11 +150,38 @@ run_logged() {  # log command-string
 }
 
 # ---- project facts ----------------------------------------------------------
-pm=npm
-if [ -f pnpm-lock.yaml ]; then pm=pnpm
-elif [ -f yarn.lock ]; then pm=yarn
-elif [ -f bun.lock ] || [ -f bun.lockb ]; then pm=bun
+# The package manager: the one package.json names, else the one whose lockfile is here.
+pm_field=""
+if [ -f package.json ]; then
+  pm_field=$(node -e '
+    let name = ""
+    try { name = String(JSON.parse(require("fs").readFileSync("package.json", "utf8")).packageManager || "") } catch {}
+    process.stdout.write(name.split("@")[0])
+  ' 2>/dev/null)
 fi
+pm_locks=""
+[ -f pnpm-lock.yaml ] && pm_locks="$pm_locks pnpm"
+[ -f yarn.lock ] && pm_locks="$pm_locks yarn"
+{ [ -f bun.lock ] || [ -f bun.lockb ]; } && pm_locks="$pm_locks bun"
+{ [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; } && pm_locks="$pm_locks npm"
+pm_locks=${pm_locks# }
+case $pm_field in
+  npm|yarn|pnpm|bun)
+    pm=$pm_field
+    case " $pm_locks " in
+      "  "|*" $pm "*) ;;
+      *) record pm WARN "package.json names $pm as the package manager, but the lockfile is for $pm_locks" ;;
+    esac ;;
+  *)
+    pm=${pm_locks%% *}
+    pm=${pm:-npm}
+    case $pm_locks in
+      *" "*) record pm WARN "lockfiles for more than one package manager ($pm_locks); using $pm (set \"packageManager\" in package.json to choose)" ;;
+    esac ;;
+esac
+# "bun test" is bun's own test runner, not the package's script.
+pm_test="$pm test"
+[ "$pm" = bun ] && pm_test="bun run test"
 
 pkg_script() {  # prints the package.json script named $1, or nothing
   [ -f package.json ] || return 0
@@ -153,10 +192,50 @@ pkg_script() {  # prints the package.json script named $1, or nothing
   ' "$1" 2>/dev/null
 }
 
-find_bin() {  # prints a runnable path for the tool $1: the project's own copy first, then PATH
+find_bin() {  # prints a runnable path for the tool $1: the copy in the folder $2 if given, then the project's, then PATH
+  if [ -n "${2:-}" ] && [ -x "$2/node_modules/.bin/$1" ]; then echo "$2/node_modules/.bin/$1"; return; fi
   if [ -x "node_modules/.bin/$1" ]; then echo "node_modules/.bin/$1"; return; fi
   command -v "$1" 2>/dev/null
 }
+
+# Workspace packages, when the project is a workspace: folder, flags and name, in step.
+# The flags are described in workspaces.mjs.
+ws_dirs=()
+ws_flags=()
+ws_names=()
+if [ -f package.json ]; then
+  while IFS=$'\t' read -r ws_dir ws_flag ws_name; do
+    [ -n "$ws_dir" ] || continue
+    ws_dirs+=("$ws_dir")
+    ws_flags+=("$ws_flag")
+    ws_names+=("${ws_name:-$ws_dir}")
+  done < <(node "$here/workspaces.mjs" 2>/dev/null)
+fi
+if [ -n "$ws_only" ]; then
+  [ ${#ws_dirs[@]} -gt 0 ] ||
+    die "--workspace needs a workspace: package.json has no \"workspaces\", and there is no pnpm-workspace.yaml"
+  ws_want=${ws_only#./}
+  ws_want=${ws_want%/}
+  ws_pick=-1
+  for i in "${!ws_dirs[@]}"; do
+    if [ "${ws_names[$i]}" = "$ws_want" ] || [ "${ws_dirs[$i]}" = "$ws_want" ]; then ws_pick=$i; fi
+  done
+  [ $ws_pick -ge 0 ] || die "no workspace package named $ws_only. The packages are: ${ws_names[*]}"
+  ws_dirs=("${ws_dirs[$ws_pick]}")
+  ws_flags=("${ws_flags[$ws_pick]}")
+  ws_names=("${ws_names[$ws_pick]}")
+fi
+ws_count=${#ws_dirs[@]}
+ws_has() {  # true when any selected package has the flag $1
+  local flags
+  for flags in ${ws_flags[@]+"${ws_flags[@]}"}; do
+    case $flags in *"$1"*) return 0 ;; esac
+  done
+  return 1
+}
+# With --workspace, only that package's changed files count for lint and suppressions.
+scoped_ts_specs=("${ts_specs[@]}")
+[ -n "$ws_only" ] && scoped_ts_specs=("${ts_specs[@]/#/${ws_dirs[0]}/}")
 
 if has_layer typescript; then
   tsc_bin=$(find_bin tsc)
@@ -175,13 +254,39 @@ if has_layer typescript; then
   fi
 
   # ---- guards: is the project set up so the other steps mean something? -----
-  guard_missing=""
-  if [ -n "$tsc_bin" ] && "$tsc_bin" --showConfig >"$log_dir/tsconfig.json" 2>"$log_dir/guards.log"; then
-    guard_missing=$(node -e '
+  missing_options() {  # prints the required compiler options that the resolved config in $1 lacks
+    node -e '
       const o = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).compilerOptions || {}
       const missing = ["strict", "noUncheckedIndexedAccess"].filter((k) => o[k] !== true)
       process.stdout.write(missing.join(", "))
-    ' "$log_dir/tsconfig.json" 2>>"$log_dir/guards.log")
+    ' "$1" 2>>"$log_dir/guards.log"
+  }
+  : >"$log_dir/guards.log"
+  if ws_has s; then
+    # A workspace: every package with a tsconfig.json has to have the options.
+    guard_ok=0
+    guard_bad=""
+    guard_unread=""
+    for i in "${!ws_dirs[@]}"; do
+      case ${ws_flags[$i]} in *s*) ;; *) continue ;; esac
+      ws_tsc=$(find_bin tsc "${ws_dirs[$i]}")
+      if [ -n "$ws_tsc" ] && "$ws_tsc" --showConfig -p "${ws_dirs[$i]}" >"$log_dir/tsconfig.json" 2>>"$log_dir/guards.log"; then
+        guard_missing=$(missing_options "$log_dir/tsconfig.json")
+        if [ -z "$guard_missing" ]; then guard_ok=$((guard_ok + 1))
+        else guard_bad="${guard_bad:+$guard_bad; }${ws_names[$i]} ($guard_missing)"; fi
+      else
+        guard_unread="${guard_unread:+$guard_unread, }${ws_names[$i]}"
+      fi
+    done
+    if [ -n "$guard_bad" ]; then
+      record guards WARN "tsconfig is missing options in: $guard_bad (see assets/tsconfig.guardrails.json in the skill)"
+    elif [ -n "$guard_unread" ]; then
+      record guards SKIP "couldn't read the TypeScript config of: $guard_unread (is TypeScript installed?)"
+    else
+      record guards PASS "$guard_ok package(s) have strict and noUncheckedIndexedAccess"
+    fi
+  elif [ -n "$tsc_bin" ] && "$tsc_bin" --showConfig >"$log_dir/tsconfig.json" 2>>"$log_dir/guards.log"; then
+    guard_missing=$(missing_options "$log_dir/tsconfig.json")
     if [ -z "$guard_missing" ]; then record guards PASS "tsconfig has strict and noUncheckedIndexedAccess"
     else record guards WARN "tsconfig is missing: $guard_missing (see assets/tsconfig.guardrails.json in the skill)"; fi
   else
@@ -190,12 +295,52 @@ if has_layer typescript; then
 
   # ---- typecheck: the whole project, every time -----------------------------
   typecheck_cmd=${GUARDRAILS_TYPECHECK_CMD:-}
-  if [ -z "$typecheck_cmd" ]; then
+  # In a workspace, each package is type-checked on its own, unless the root has a
+  # "typecheck" script. A root tsconfig.json is left alone there: it is usually a list
+  # of references, or a base that the packages extend, and checks nothing by itself.
+  typecheck_packages=0
+  if [ -z "$typecheck_cmd" ] && { ws_has s || ws_has c; } && { [ -n "$ws_only" ] || [ -z "$(pkg_script typecheck)" ]; }; then
+    typecheck_packages=1
+  fi
+  if [ -z "$typecheck_cmd" ] && [ $typecheck_packages = 0 ]; then
     if [ -n "$(pkg_script typecheck)" ]; then typecheck_cmd="$pm run typecheck"
     elif [ -n "$tsc_bin" ]; then typecheck_cmd="\"$tsc_bin\" --noEmit --pretty false"
     fi
   fi
-  if [ -z "$typecheck_cmd" ]; then
+  if [ $typecheck_packages = 1 ]; then
+    : >"$log_dir/typecheck.log"
+    tc_ran=0
+    tc_failed=""
+    for i in "${!ws_dirs[@]}"; do
+      ws_dir=${ws_dirs[$i]}
+      case ${ws_flags[$i]} in
+        *c*)
+          # The package's own script runs in its folder, so its error paths get the folder put back.
+          ws_cmd="cd \"$ws_dir\" && $pm run typecheck" ;;
+        *s*)
+          ws_tsc=$(find_bin tsc "$ws_dir")
+          [ -n "$ws_tsc" ] || continue
+          ws_cmd="\"$ws_tsc\" --noEmit --pretty false -p \"$ws_dir\"" ;;
+        *) continue ;;
+      esac
+      tc_ran=$((tc_ran + 1))
+      printf '== %s (%s)\n$ %s\n' "$ws_dir" "${ws_names[$i]}" "$ws_cmd" >>"$log_dir/typecheck.log"
+      case ${ws_flags[$i]} in
+        *c*)
+          bash -c "$ws_cmd" 2>&1 |
+            awk -v prefix="$ws_dir/" '/^[^ (]+\([0-9]+,[0-9]+\): error TS/ { print prefix $0; next } { print }' >>"$log_dir/typecheck.log" ;;
+        *) bash -c "$ws_cmd" >>"$log_dir/typecheck.log" 2>&1 ;;
+      esac || tc_failed="${tc_failed:+$tc_failed, }${ws_names[$i]}"
+    done
+    if [ $tc_ran = 0 ]; then
+      record typecheck SKIP "TypeScript not found (install it, or set GUARDRAILS_TYPECHECK_CMD)"
+    elif [ -z "$tc_failed" ]; then
+      record typecheck PASS "$tc_ran package(s)"
+    else
+      n=$(grep -c 'error TS[0-9]' "$log_dir/typecheck.log")
+      record typecheck FAIL "$n type error(s) in: $tc_failed" "$log_dir/typecheck.log"
+    fi
+  elif [ -z "$typecheck_cmd" ]; then
     record typecheck SKIP "TypeScript not found (install it, or set GUARDRAILS_TYPECHECK_CMD)"
   elif run_logged "$log_dir/typecheck.log" "$typecheck_cmd"; then
     record typecheck PASS "$typecheck_cmd"
@@ -205,10 +350,104 @@ if has_layer typescript; then
   fi
 
   # ---- lint: optional; the project's own linter, findings on changed lines count ----
+  # Reads ESLint's JSON in eslint.json and keeps the findings that count. Sets lint_status
+  # (pass, fail, or something else when the output couldn't be read) and note.
+  eslint_verdict() {
+    local mode=changed lint_base=''
+    { [ $lint_all = 1 ] || [ $in_git = 0 ]; } && mode=all
+    [ $has_base = 1 ] && lint_base=$base
+    node "$here/changed-lines.mjs" lint "$log_dir/eslint.json" "$mode" "$lint_base" >"$log_dir/lint.raw" 2>&1
+    lint_status=$(sed -n 's/^STATUS=//p' "$log_dir/lint.raw" | tail -n 1)
+    note=$(sed -n 's/^NOTE=//p' "$log_dir/lint.raw" | tail -n 1)
+    grep -v -e '^STATUS=' -e '^NOTE=' "$log_dir/lint.raw" >"$log_dir/lint.log"
+  }
   lint_script=$(pkg_script lint)
+  # In a workspace with no ESLint config at the root, each package's own linter runs,
+  # unless the root has a "lint" script.
+  lint_packages=0
+  if [ -z "${GUARDRAILS_LINT_CMD:-}" ] && [ -z "$eslint_config" ] && { ws_has e || ws_has l; } &&
+     { [ -n "$ws_only" ] || [ -z "$lint_script" ]; }; then
+    lint_packages=1
+  fi
   if [ -n "${GUARDRAILS_LINT_CMD:-}" ]; then
     if run_logged "$log_dir/lint.log" "$GUARDRAILS_LINT_CMD"; then record lint PASS "$GUARDRAILS_LINT_CMD"
     else record lint FAIL "$GUARDRAILS_LINT_CMD" "$log_dir/lint.log"; fi
+  elif [ $lint_packages = 1 ]; then
+    : >"$log_dir/lint.log"
+    : >"$log_dir/eslint.err"
+    lint_jsons=()
+    lint_scripts=0        # packages whose "lint" script ran
+    lint_broken=""        # packages where ESLint could not run
+    lint_script_failed="" # packages whose "lint" script failed
+    lint_missing=""       # packages with an ESLint config but no ESLint installed
+    for i in "${!ws_dirs[@]}"; do
+      ws_dir=${ws_dirs[$i]}
+      case ${ws_flags[$i]} in
+        *e*)
+          # As at the root: when the whole project is asked for, the package's own "lint" script knows best.
+          ws_lint_script=0
+          case ${ws_flags[$i]} in *l*) [ $lint_all = 1 ] && ws_lint_script=1 ;; esac ;;
+        *l*) ws_lint_script=1 ;;
+        *) continue ;;
+      esac
+      if [ $ws_lint_script = 1 ]; then
+        lint_scripts=$((lint_scripts + 1))
+        ws_cmd="cd \"$ws_dir\" && $pm run lint"
+        printf '== %s (%s)\n$ %s\n' "$ws_dir" "${ws_names[$i]}" "$ws_cmd" >>"$log_dir/lint.log"
+        bash -c "$ws_cmd" >>"$log_dir/lint.log" 2>&1 || lint_script_failed="${lint_script_failed:+$lint_script_failed, }${ws_names[$i]}"
+        continue
+      fi
+      # Only the project's own ESLint: the package's copy, else the one at the root.
+      ws_eslint=""
+      if [ -x "$ws_dir/node_modules/.bin/eslint" ]; then ws_eslint=$root/$ws_dir/node_modules/.bin/eslint
+      elif [ -x node_modules/.bin/eslint ]; then ws_eslint=$root/node_modules/.bin/eslint; fi
+      if [ -z "$ws_eslint" ]; then
+        lint_missing="${lint_missing:+$lint_missing, }${ws_names[$i]}"
+        continue
+      fi
+      ws_files=()
+      if [ $lint_all = 1 ] || [ $in_git = 0 ]; then
+        ws_files=(.)
+      else
+        while IFS= read -r f; do [ -f "$f" ] && ws_files+=("${f#"$ws_dir"/}"); done < <(changed_files "${ts_specs[@]/#/$ws_dir/}")
+      fi
+      [ ${#ws_files[@]} = 0 ] && continue
+      (cd "$ws_dir" && "$ws_eslint" --format json "${ws_files[@]}") >"$log_dir/eslint.$i.json" 2>>"$log_dir/eslint.err"
+      if [ $? -ge 2 ] || [ ! -s "$log_dir/eslint.$i.json" ]; then
+        lint_broken="${lint_broken:+$lint_broken, }${ws_names[$i]}"
+      else
+        lint_jsons+=("$log_dir/eslint.$i.json")
+      fi
+    done
+    lint_status=pass
+    note=""
+    if [ ${#lint_jsons[@]} -gt 0 ] && [ -z "$lint_broken" ] && [ -z "$lint_script_failed" ]; then
+      # One report for all the packages, so findings on changed lines are counted once.
+      node -e '
+        const fs = require("fs")
+        const all = process.argv.slice(1).flatMap((file) => JSON.parse(fs.readFileSync(file, "utf8")))
+        process.stdout.write(JSON.stringify(all))
+      ' "${lint_jsons[@]}" >"$log_dir/eslint.json" 2>>"$log_dir/eslint.err"
+      eslint_verdict
+    fi
+    if [ -n "$lint_broken" ]; then
+      cat "$log_dir/eslint.err" >>"$log_dir/lint.log"
+      record lint FAIL "ESLint could not run in: $lint_broken" "$log_dir/lint.log"
+    elif [ -n "$lint_script_failed" ]; then
+      record lint FAIL "$pm run lint failed in: $lint_script_failed" "$log_dir/lint.log"
+    elif [ "$lint_status" = fail ]; then
+      record lint FAIL "$note" "$log_dir/lint.log"
+    elif [ "$lint_status" != pass ]; then
+      record lint FAIL "couldn't read ESLint's output" "$log_dir/lint.raw"
+    elif [ -n "$lint_missing" ]; then
+      record lint SKIP "an ESLint config exists but ESLint isn't installed for: $lint_missing (install the dependencies, or set GUARDRAILS_LINT_CMD)"
+    elif [ -n "$note" ]; then
+      record lint PASS "$note"
+    elif [ $lint_scripts -gt 0 ]; then
+      record lint PASS "$lint_scripts package(s): $pm run lint"
+    else
+      record lint PASS "no changed TypeScript files"
+    fi
   elif [ -z "$eslint_config" ] || { [ $lint_all = 1 ] && [ -n "$lint_script" ]; }; then
     # No ESLint config (another linter, or none), or the whole project was asked for:
     # the project's own "lint" script knows best how to run it.
@@ -224,9 +463,10 @@ if has_layer typescript; then
   else
     lint_files=()
     if [ $lint_all = 1 ] || [ $in_git = 0 ]; then
-      lint_files=(.)
+      # With --workspace, the whole of that one package.
+      if [ -n "$ws_only" ]; then lint_files=("${ws_dirs[0]}"); else lint_files=(.); fi
     else
-      while IFS= read -r f; do [ -f "$f" ] && lint_files+=("$f"); done < <(changed_files "${ts_specs[@]}")
+      while IFS= read -r f; do [ -f "$f" ] && lint_files+=("$f"); done < <(changed_files "${scoped_ts_specs[@]}")
     fi
     if [ ${#lint_files[@]} = 0 ]; then
       record lint PASS "no changed TypeScript files"
@@ -238,14 +478,7 @@ if has_layer typescript; then
         { echo "\$ $eslint_bin --format json ${lint_files[*]}"; cat "$log_dir/eslint.err"; } >"$log_dir/lint.log"
         record lint FAIL "ESLint could not run" "$log_dir/lint.log"
       else
-        mode=changed
-        { [ $lint_all = 1 ] || [ $in_git = 0 ]; } && mode=all
-        lint_base=
-        [ $has_base = 1 ] && lint_base=$base
-        node "$here/changed-lines.mjs" lint "$log_dir/eslint.json" "$mode" "$lint_base" >"$log_dir/lint.raw" 2>&1
-        lint_status=$(sed -n 's/^STATUS=//p' "$log_dir/lint.raw" | tail -n 1)
-        note=$(sed -n 's/^NOTE=//p' "$log_dir/lint.raw" | tail -n 1)
-        grep -v -e '^STATUS=' -e '^NOTE=' "$log_dir/lint.raw" >"$log_dir/lint.log"
+        eslint_verdict
         case $lint_status in
           pass) record lint PASS "$note" ;;
           fail) record lint FAIL "$note" "$log_dir/lint.log" ;;
@@ -259,7 +492,7 @@ if has_layer typescript; then
   if [ $in_git = 1 ]; then
     sup_base=
     [ $has_base = 1 ] && sup_base=$base
-    changed_files "${ts_specs[@]}" >"$log_dir/changed-ts.txt"
+    changed_files "${scoped_ts_specs[@]}" >"$log_dir/changed-ts.txt"
     node "$here/changed-lines.mjs" suppressions "$log_dir/changed-ts.txt" "$sup_base" >"$log_dir/suppressions.raw" 2>&1
     sup_status=$(sed -n 's/^STATUS=//p' "$log_dir/suppressions.raw" | tail -n 1)
     note=$(sed -n 's/^NOTE=//p' "$log_dir/suppressions.raw" | tail -n 1)
@@ -277,14 +510,44 @@ fi
 
 # ---- test -------------------------------------------------------------------
 test_cmd=${GUARDRAILS_TEST_CMD:-}
-if [ -z "$test_cmd" ]; then
-  script=$(pkg_script test)
-  case $script in
-    ''|*'no test specified'*) ;;
-    *) test_cmd="$pm test" ;;
-  esac
+root_test=0
+case $(pkg_script test) in
+  ''|*'no test specified'*) ;;
+  *) root_test=1 ;;
+esac
+# In a workspace, each package's own "test" script runs, unless the root has one.
+test_packages=0
+if [ -z "$test_cmd" ] && [ $ws_count -gt 0 ] && { [ -n "$ws_only" ] || [ $root_test = 0 ]; }; then
+  test_packages=1
 fi
-if [ -z "$test_cmd" ]; then
+if [ -z "$test_cmd" ] && [ $test_packages = 0 ] && [ $root_test = 1 ]; then
+  test_cmd=$pm_test
+fi
+if [ $test_packages = 1 ]; then
+  : >"$log_dir/test.log"
+  test_ran=0
+  test_without=0
+  test_failed=""
+  for i in "${!ws_dirs[@]}"; do
+    case ${ws_flags[$i]} in
+      *t*) ;;
+      *) test_without=$((test_without + 1)); continue ;;
+    esac
+    test_ran=$((test_ran + 1))
+    ws_cmd="cd \"${ws_dirs[$i]}\" && $pm_test"
+    printf '== %s (%s)\n$ %s\n' "${ws_dirs[$i]}" "${ws_names[$i]}" "$ws_cmd" >>"$log_dir/test.log"
+    CI=${CI:-1} bash -c "$ws_cmd" >>"$log_dir/test.log" 2>&1 || test_failed="${test_failed:+$test_failed, }${ws_names[$i]}"
+  done
+  test_note="$test_ran package(s): $pm_test"
+  [ $test_without -gt 0 ] && test_note="$test_note; $test_without without a \"test\" script"
+  if [ $test_ran = 0 ]; then
+    record test WARN "no \"test\" script in any workspace package (add one, or set GUARDRAILS_TEST_CMD)"
+  elif [ -z "$test_failed" ]; then
+    record test PASS "$test_note"
+  else
+    record test FAIL "failed in: $test_failed" "$log_dir/test.log"
+  fi
+elif [ -z "$test_cmd" ]; then
   record test WARN "no test command (add a \"test\" script to package.json, or set GUARDRAILS_TEST_CMD)"
 elif CI=${CI:-1} run_logged "$log_dir/test.log" "$test_cmd"; then
   record test PASS "$test_cmd"
@@ -293,7 +556,11 @@ else
 fi
 
 # ---- summary ----------------------------------------------------------------
-echo "ts-guardrails check (layers: $layers; changes since $base)"
+summary="layers: $layers; changes since $base"
+[ -f package.json ] && summary="$summary; package manager: $pm"
+if [ -n "$ws_only" ]; then summary="$summary; workspace: ${ws_names[0]}"
+elif [ $ws_count -gt 0 ]; then summary="$summary; $ws_count workspace packages"; fi
+echo "ts-guardrails check ($summary)"
 printf '%s' "$results" | while IFS='|' read -r step status note; do
   [ -n "$step" ] && printf '  %-10s %-5s %s\n' "$step" "$status" "$note"
 done
