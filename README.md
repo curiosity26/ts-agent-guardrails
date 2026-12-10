@@ -43,9 +43,18 @@ tests/validate-skill.py       checks the skill against the Agent Skills spec
 .github/workflows/ci.yml      runs both on every pull request
 ```
 
-`guide/code-style-guide.md` is the single source for the guide. Edit it, then run `tools/split-guide.py` to regenerate the reference files. The validator fails when they're out of date. Three kinds of reference are written by hand: the `core-rules*.md` files, which `install.sh` copies into `AGENTS.md`, and `diagnostics.md`.
+`guide/code-style-guide.md` is the single source for the guide. Edit it, then run `tools/split-guide.py` to regenerate the reference files. The validator fails when they're out of date. Three kinds of reference are written by hand: the `core-rules*.md` files, which the skill's `setup.sh` copies into `AGENTS.md`, and `diagnostics.md`.
 
 ## Install into a project
+
+There are two ways to install. Both leave the project the same, and both end with files to commit.
+
+| Way | Steps |
+|---|---|
+| [With a clone](#with-a-clone) | Clone this repo, then run `install.sh` on the project |
+| [With a skills CLI](#with-a-skills-cli) | `npx skills add`, then `/ts-guardrails setup` in the agent |
+
+### With a clone
 
 ```bash
 git clone https://github.com/curiosity26/ts-agent-guardrails.git ~/src/ts-agent-guardrails
@@ -98,7 +107,9 @@ The CLI decides where the folder goes. For Claude Code alone it copies it to `.c
 
 The `skills` CLI needs Node.js 22.20 or later, and sends usage data unless `DISABLE_TELEMETRY=1` or `DO_NOT_TRACK=1` is set.
 
-What it writes:
+### What gets written
+
+Either way, the project ends up with these:
 
 | Path | Behavior on re-run |
 |---|---|
@@ -110,11 +121,13 @@ What it writes:
 | `.claude/skills/ts-guardrails` | Symlink to the vendored skill, unless the skill itself is there |
 | `.claude/settings.json` | Stop hook, with `--claude-hook` only. Existing settings are merged, not replaced. |
 
-The installer never edits `package.json`, `tsconfig.json`, or your lint config. For TypeScript projects, it prints one step for you to do: make `tsconfig.json` extend the required compiler options.
+Neither way edits `package.json`, `tsconfig.json`, or your lint config. For TypeScript projects, setup prints one step for you to do: make `tsconfig.json` extend the required compiler options.
 
 ```json
 { "extends": "./.agents/skills/ts-guardrails/assets/tsconfig.guardrails.json" }
 ```
+
+Use the path that setup prints. It starts with `./.claude/skills/` when a skills CLI put the skill there.
 
 Then commit everything. The package is **vendored** on purpose: every agent, teammate, and CI run sees the same version, with no network access and no per-machine setup. The version is recorded in the `AGENTS.md` marker.
 
@@ -153,6 +166,8 @@ Skill discovery paths still differ between agents and versions. Check each vendo
 .agents/skills/ts-guardrails/scripts/check.sh --base origin/main  # in CI: "changed" means vs main
 .agents/skills/ts-guardrails/scripts/check.sh --lint-all          # lint the whole project
 ```
+
+If a skills CLI put the skill under `.claude/skills/`, the script is at `.claude/skills/ts-guardrails/scripts/check.sh`.
 
 The steps:
 
@@ -194,9 +209,9 @@ With `--claude-hook`, Claude runs `check.sh --if-changed` before it finishes a t
 - `install.sh` keeps existing `AGENTS.md`, `CLAUDE.md`, and `settings.json` content, re-running it changes nothing, an update keeps the project's layers, and replacing a locally edited skill needs `--force`;
 - `setup.sh`, run on a skill folder that something else put in the project, leaves the project exactly as `install.sh` does, works when the skill is in `.claude/skills/` instead, restores the scripts' executable bits, and refuses a skill that is outside the project.
 
-Those tests use a stand-in for ESLint (`tests/stub-eslint.mjs`) that prints ESLint's JSON format, so they need no packages. The real ESLint 10 was checked by hand to accept the options the check passes. The `skills` CLI, version 1.10.1, was checked by hand too: installed for Claude Code alone and for Claude Code with Codex, followed by `setup.sh`.
+Those tests use a stand-in for ESLint (`tests/stub-eslint.mjs`) that prints ESLint's JSON format, so they need no packages. The real ESLint 10 was checked by hand to accept the options the check passes. The `skills` CLI, version 1.10.1, was checked by hand too: installed for Claude Code alone and for Claude Code with Codex, followed by `setup.sh`. The `/ts-guardrails setup` argument was tried by hand in Claude Code.
 
-**Not tested**: real ESLint 8 and 9 runs, Windows, pnpm, yarn and bun projects, and monorepos.
+**Not tested**: real ESLint 8 and 9 runs, Windows, pnpm, yarn and bun projects, monorepos, installing from GitHub by name with a skills CLI, and the `setup` argument in agents other than Claude Code.
 
 ## Development
 
