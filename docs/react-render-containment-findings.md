@@ -26,7 +26,7 @@ The question: if every value that can be memoized is memoized, by the React Comp
 - Nothing was measured on React Native. The Fabric claims in section 7 come from reading the renderer.
 - The "No memoization" column has no `useCallback`, so fixes that depend on a stable handler only show in the compiler column. Two scenarios (S09, S13) add a hand-written `useCallback` variant to confirm that manual memoization gives the same counts as the compiler.
 
-The harness was a throwaway and is not in this repository. Appendix C describes it.
+These are recorded results. The harness that produced them was not kept. Appendix A has the full tables, and Appendix C describes the harness.
 
 ## 1. How Fiber decides to run a component
 
@@ -1185,12 +1185,10 @@ All paths under `packages/` in React 19.3.1.
 
 ## Appendix C: the harness
 
-The harness is not in this repository. It was a scratch folder holding:
+The harness that produced the measurements was not kept. It was a scratch folder holding:
 
 - `scenarios/*.jsx`: the bad and good variants, one file per group (`a-frequency`, `b-breadth`, `c-path`, `d-lists`, `e-sequencing`), plus `z-probes.jsx` for section 6.
 - `build.mjs`: compiles each file twice, plain and through the React Compiler, and writes what the compiler skipped to `out/compile-report.json`.
 - `run.mjs`: mounts each variant in jsdom, drives one interaction, writes `out/results.json`.
 
 It needed `react` and `react-dom` 19.3.1, `babel-plugin-react-compiler` 1.0.0, `@babel/core`, `@babel/preset-react` and `jsdom`. Running `build.mjs` and then `run.mjs` produced the tables in Appendix A.
-
-The measurements can't be reproduced from this repository as it stands. That would take adding the harness to it.
