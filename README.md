@@ -28,6 +28,7 @@ The rules come in three layers, from the most general to the most specific. A pr
 install.sh                    copies the skill into a project, then runs its setup.sh
 VERSION
 guide/code-style-guide.md     the full guide, in one file: the source for most references
+docs/                         research behind the guide: what was measured and why the rules say what they do
 tools/split-guide.py          splits the guide into the skill's reference files
 skills/ts-guardrails/         the Agent Skill, vendored into each project as-is
   SKILL.md
