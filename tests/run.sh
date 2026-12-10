@@ -21,7 +21,8 @@ version=$(tr -d '[:space:]' <"$repo/VERSION")
 
 all_tests="install layers setup_script clean_pass type_error cross_file_error lint_changed_lines suppressions \
 lint_is_optional guards tests_step if_changed_and_hook testing_only custom_commands \
-workspaces workspace_lint package_manager"
+workspaces workspace_lint package_manager \
+package_install folder_override nested_install subfolder_project"
 
 keep=0
 selected=""
@@ -42,7 +43,7 @@ done
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=tests GIT_AUTHOR_EMAIL=tests@example.invalid
 export GIT_COMMITTER_NAME=tests GIT_COMMITTER_EMAIL=tests@example.invalid
-unset GUARDRAILS_STRICT GUARDRAILS_LAYERS GUARDRAILS_DIFF_BASE GUARDRAILS_TYPECHECK_CMD GUARDRAILS_LINT_CMD GUARDRAILS_TEST_CMD
+unset GUARDRAILS_STRICT GUARDRAILS_LAYERS GUARDRAILS_DIFF_BASE GUARDRAILS_TYPECHECK_CMD GUARDRAILS_LINT_CMD GUARDRAILS_TEST_CMD GUARDRAILS_NESTED_DEPTH
 
 # A space in the path catches quoting bugs.
 tmp=${TMPDIR:-/tmp}
@@ -153,9 +154,9 @@ edit_json() {
   ' "$1" "$2"
 }
 
-# new_workspace NAME: a committed npm workspace of two packages, with the package installed.
-# Each package has its own tsconfig.json and "test" script. The root has neither.
-new_workspace() {
+# workspace_files NAME: an npm workspace of two packages in a new git repository, with nothing
+# installed or committed. Each package has its own tsconfig.json and "test" script. The root has neither.
+workspace_files() {
   proj="$work/$1"
   local name
   mkdir -p "$proj"
@@ -182,6 +183,11 @@ EOF
     printf 'export const %s = 1\n' "$name" >"$proj/packages/$name/src/index.ts"
   done
   git -C "$proj" init -q -b main
+}
+
+# new_workspace NAME: that workspace, with the package installed at its root, committed.
+new_workspace() {
+  workspace_files "$1"
   run_install || return 1
   expect_status 0 || return 1
   expect_output "every package's tsconfig.json" || return 1
@@ -312,17 +318,28 @@ test_setup_script() {
   expect_in_file AGENTS.md '^    \.claude/skills/ts-guardrails/scripts/check\.sh$' || return 1
   expect_output '\./\.claude/skills/ts-guardrails/assets/tsconfig\.guardrails\.json' || return 1
 
-  # A skill installed outside the project, as a global install is, sets nothing up.
-  local outside="$work/setup home/.claude/skills/ts-guardrails"
-  mkdir -p "$outside"
-  cp -R "$repo/skills/ts-guardrails/." "$outside/"
+  # A skill installed for the whole account, in the home folder, sets nothing up: not the
+  # home folder, and not a project named on the command line.
+  local account="$work/setup home"
+  mkdir -p "$account/.claude/skills/ts-guardrails"
+  cp -R "$repo/skills/ts-guardrails/." "$account/.claude/skills/ts-guardrails/"
   proj="$work/setup outside"
   mkdir -p "$proj"
   git -C "$proj" init -q -b main
-  run_setup "$proj" "$outside/scripts/setup.sh"
+  last="setup.sh, from an account-wide install"
+  out=$(cd "$proj" && HOME="$account" bash "$account/.claude/skills/ts-guardrails/scripts/setup.sh" 2>&1); status=$?
   expect_status 1 || return 1
-  expect_output 'not inside the project' || return 1
-  [ ! -e "$proj/AGENTS.md" ] || fail "setup.sh wrote into a project the skill is not in"
+  expect_output 'installed for your whole account' || return 1
+  out=$(cd "$proj" && HOME="$account" bash "$account/.claude/skills/ts-guardrails/scripts/setup.sh" "$proj" 2>&1); status=$?
+  expect_status 1 || return 1
+  [ ! -e "$proj/AGENTS.md" ] && [ ! -e "$account/AGENTS.md" ] || fail "setup.sh set up a folder from an account-wide install" || return 1
+
+  # A folder that the skill's project doesn't contain is refused.
+  proj="$work/setup claude only"
+  run_setup "$proj" ".claude/skills/ts-guardrails/scripts/setup.sh" "$work/setup outside"
+  expect_status 1 || return 1
+  expect_output 'which is not inside' || return 1
+  [ ! -e "$work/setup outside/AGENTS.md" ] || fail "setup.sh wrote into a folder outside the skill's project"
 }
 
 test_clean_pass() {
@@ -787,6 +804,220 @@ test_package_manager() {
   run_check --workspace anything
   expect_status 2 || return 1
   expect_output '--workspace needs a workspace'
+}
+
+# run_own_check DIR [VAR=value...] [options...]: runs the check of the copy installed in
+# DIR/.claude/skills, from the top of the repository, to show that where it is run from doesn't matter.
+run_own_check() {
+  local dir=$1 envs=()
+  shift
+  while [ $# -gt 0 ] && case $1 in -*) false ;; *=*) true ;; *) false ;; esac; do
+    envs+=("$1"); shift
+  done
+  last="$dir's own check.sh $*"
+  out=$(cd "$proj" && env ${envs[@]+"${envs[@]}"} "./$dir/.claude/skills/ts-guardrails/scripts/check.sh" "$@" 2>&1)
+  status=$?
+}
+
+test_package_install() {
+  # A skills CLI run from inside one package puts the skill in that package.
+  workspace_files "package install"
+  local web="$proj/packages/web"
+  mkdir -p "$web/.claude/skills/ts-guardrails"
+  cp -R "$repo/skills/ts-guardrails/." "$web/.claude/skills/ts-guardrails/"
+  sed -i.bak 's#"\.\./\.\./\.agents/#"./.claude/#' "$web/tsconfig.json" && rm "$web/tsconfig.json.bak"
+
+  # Setup is then for that package: nothing is written at the root of the repository.
+  run_setup "$web" ".claude/skills/ts-guardrails/scripts/setup.sh" --react
+  expect_status 0 || return 1
+  [ ! -e "$proj/AGENTS.md" ] && [ ! -e "$proj/CLAUDE.md" ] && [ ! -e "$proj/.agents" ] && [ ! -e "$proj/.claude" ] ||
+    fail "setup from a package wrote at the root of the repository" || return 1
+  expect_in_file packages/web/AGENTS.md '^### React$' || return 1
+  expect_in_file packages/web/AGENTS.md '`\.claude/skills/ts-guardrails/references/diagnostics\.md`' || return 1
+  expect_in_file packages/web/.agents/ts-guardrails.layers '^testing typescript react$' || return 1
+  expect_in_file packages/web/CLAUDE.md '^@AGENTS\.md$' || return 1
+  commit_all "set up in one package"
+
+  # Its check is for that package too. A type error and a new suppression in another package
+  # are not its business. The package manager is found from the lockfile at the root.
+  echo "export const broken: number = 'x'" >"$proj/packages/core/src/broken.ts"
+  echo '// @ts-ignore' >>"$proj/packages/core/src/index.ts"
+  : >"$proj/yarn.lock"
+  run_own_check packages/web GUARDRAILS_TEST_CMD=true
+  expect_status 0 || return 1
+  expect_output 'package manager: yarn\)' || return 1
+  expect_step typecheck PASS || return 1
+  expect_step suppress PASS 'no new suppression' || return 1
+
+  # The same two things inside the package fail, with paths that start at the package.
+  echo "export const broken: number = 'x'" >"$web/src/broken.ts"
+  run_own_check packages/web GUARDRAILS_TEST_CMD=true
+  expect_status 1 || return 1
+  expect_step typecheck FAIL '1 type error' || return 1
+  expect_output '^src/broken\.ts\(1,14\): error TS2322' || return 1
+  rm "$web/src/broken.ts"
+  echo '// @ts-ignore' >>"$web/src/index.ts"
+  run_own_check packages/web GUARDRAILS_TEST_CMD=true
+  expect_status 1 || return 1
+  expect_step suppress FAIL '1 new @ts-ignore' || return 1
+  expect_output '^src/index\.ts:2 ' || return 1
+}
+
+test_folder_override() {
+  # Installed at the root, the rules reach every package. One package can be given its own layers.
+  new_workspace "folder override" || return 1
+  local setup=.agents/skills/ts-guardrails/scripts/setup.sh
+  run_setup "$proj" "$setup" --react packages/web
+  expect_status 0 || return 1
+  expect_output 'check\.sh --workspace packages/web' || return 1
+  expect_output '"extends": "\.\./\.\./\.agents/skills/ts-guardrails/assets/tsconfig\.guardrails\.json"' || return 1
+
+  # Its block adds what the root doesn't already give, and points back at the root's copy of the skill.
+  expect_in_file packages/web/AGENTS.md '^## Code guardrails for this folder$' || return 1
+  expect_in_file packages/web/AGENTS.md 'add to the rules in `\.\./\.\./AGENTS\.md`' || return 1
+  expect_in_file packages/web/AGENTS.md '^### React$' || return 1
+  refute_in_file packages/web/AGENTS.md '^### TypeScript$' || return 1
+  refute_in_file packages/web/AGENTS.md '^### Every change$' || return 1
+  expect_in_file packages/web/AGENTS.md '`\.\./\.\./\.agents/skills/ts-guardrails/references/react-components\.md`' || return 1
+  expect_in_file packages/web/.agents/ts-guardrails.layers '^testing typescript react$' || return 1
+  expect_in_file packages/web/CLAUDE.md '^@AGENTS\.md$' || return 1
+  refute_in_file AGENTS.md '^### React$' || return 1
+  expect_in_file .agents/ts-guardrails.layers '^testing typescript$' || return 1
+  [ ! -e "$proj/packages/web/.claude" ] && [ ! -e "$proj/packages/web/.agents/ts-guardrails.env" ] ||
+    fail "a folder's setup copied what it inherits from the project" || return 1
+
+  # Running it again changes nothing, and it keeps the folder's layers when none are named.
+  commit_all "one package with its own layers"
+  run_setup "$proj" "$setup" packages/web
+  expect_status 0 || return 1
+  [ -z "$(git -C "$proj" status --porcelain)" ] || fail "re-running setup on a folder changed files: $(git -C "$proj" status --porcelain)" || return 1
+
+  # Updating the project refreshes the folder's block too, and keeps the folder's layers.
+  sed -i.bak "s/BEGIN ts-guardrails v$version/BEGIN ts-guardrails v0.0.1/" "$proj/packages/web/AGENTS.md"
+  rm "$proj/packages/web/AGENTS.md.bak"
+  run_install
+  expect_status 0 || return 1
+  expect_output 'folder +packages/web refreshed \(testing typescript react\)' || return 1
+  expect_in_file packages/web/AGENTS.md "^<!-- BEGIN ts-guardrails v$version" || return 1
+  expect_in_file packages/web/AGENTS.md '^### React$' || return 1
+  [ -z "$(git -C "$proj" status --porcelain)" ] || fail "updating the project left changes: $(git -C "$proj" status --porcelain)" || return 1
+
+  # What belongs to the project is refused for a folder, and a new folder needs its layers named.
+  run_setup "$proj" "$setup" --claude-hook packages/web
+  expect_status 1 || return 1
+  expect_output 'goes with the project' || return 1
+  run_setup "$proj" "$setup" packages/core
+  expect_status 1 || return 1
+  expect_output 'say which layers packages/core gets' || return 1
+
+  # A folder that leaves a layer out says so, and the TypeScript steps leave that package out.
+  run_setup "$proj" "$setup" --testing-only packages/core
+  expect_status 0 || return 1
+  expect_in_file packages/core/AGENTS.md "^The TypeScript rules in \`\.\./\.\./AGENTS\.md\` don't apply in this folder\.$" || return 1
+  refute_in_file packages/core/AGENTS.md '^### ' || return 1
+  echo "export const broken: number = 'x'" >"$proj/packages/core/src/broken.ts"
+  run_check
+  expect_status 0 || return 1
+  expect_step guards PASS '1 package\(s\)' || return 1
+  expect_step typecheck PASS '1 package\(s\)' || return 1
+  expect_step test PASS '2 package\(s\)' || return 1
+
+  # A package's own settings give its type-check and test commands.
+  printf 'GUARDRAILS_TYPECHECK_CMD="echo own-typecheck"\nGUARDRAILS_TEST_CMD="exit 1"\n' >"$proj/packages/web/.agents/ts-guardrails.env"
+  run_check
+  expect_status 1 || return 1
+  expect_step typecheck PASS '1 package\(s\)' || return 1
+  expect_step test FAIL 'failed in: @ws/web' || return 1
+  grep -q '^own-typecheck$' "$proj/.git/ts-guardrails/typecheck.log" || fail "the package's own type-check command didn't run" || return 1
+
+  # When the project gains a layer, each folder's block is worked out again from what is left.
+  run_install --react
+  expect_status 0 || return 1
+  expect_in_file AGENTS.md '^### React$' || return 1
+  refute_in_file packages/web/AGENTS.md '^### React$' || return 1
+  expect_in_file packages/web/AGENTS.md 'has the same layers as the project' || return 1
+  expect_in_file packages/core/AGENTS.md "^The TypeScript and React rules in \`\.\./\.\./AGENTS\.md\` don't apply in this folder\.$"
+}
+
+test_nested_install() {
+  # Installed at the root, and again in one package: that package is checked by its own copy.
+  new_workspace "nested install" || return 1
+  local web="$proj/packages/web"
+  mkdir -p "$web/.claude/skills/ts-guardrails"
+  cp -R "$repo/skills/ts-guardrails/." "$web/.claude/skills/ts-guardrails/"
+  run_setup "$web" ".claude/skills/ts-guardrails/scripts/setup.sh"
+  expect_status 0 || return 1
+  commit_all "a package with its own install"
+
+  # Updating the project leaves that package's files to its own copy.
+  sed -i.bak "s/BEGIN ts-guardrails v$version/BEGIN ts-guardrails v0.0.1/" "$web/AGENTS.md"
+  rm "$web/AGENTS.md.bak"
+  commit_all "the package's copy is older"
+  run_install
+  expect_status 0 || return 1
+  refute_output 'refreshed' || return 1
+  expect_in_file packages/web/AGENTS.md '^<!-- BEGIN ts-guardrails v0\.0\.1' || return 1
+
+  run_check
+  expect_status 0 || return 1
+  expect_output '2 workspace packages' || return 1
+  expect_step typecheck PASS '1 package\(s\)' || return 1
+  expect_step nested PASS '1 folder\(s\) checked by their own install' || return 1
+
+  # Its failures are the "nested" step's. The root's own steps don't count them twice.
+  echo "export const broken: number = 'x'" >"$web/src/broken.ts"
+  echo '// @ts-ignore' >>"$web/src/index.ts"
+  run_check
+  expect_status 1 || return 1
+  expect_step nested FAIL "own check failed in: @ws/web" || return 1
+  expect_step typecheck PASS '1 package\(s\)' || return 1
+  expect_step suppress PASS 'no new suppression' || return 1
+  expect_output '^src/broken\.ts\(1,14\): error TS2322' || return 1
+
+  # --workspace on that package hands the whole job to its copy.
+  run_check --workspace @ws/web
+  expect_status 1 || return 1
+  refute_output '^  nested ' || return 1
+  expect_step typecheck FAIL '1 type error'
+}
+
+test_subfolder_project() {
+  # The project is one folder of a larger repository, with other code beside it.
+  local top="$work/larger repo"
+  proj="$top/app"
+  mkdir -p "$proj/node_modules/.bin" "$top/other"
+  cp -R "$fixture/." "$proj/"
+  printf 'node_modules/\n' >"$top/.gitignore"
+  cp "$repo/tests/stub-eslint.mjs" "$proj/node_modules/.bin/eslint"
+  chmod +x "$proj/node_modules/.bin/eslint"
+  git -C "$top" init -q -b main
+  run_install || return 1
+  expect_status 0 || return 1
+  [ ! -e "$top/AGENTS.md" ] && [ ! -e "$top/.agents" ] || fail "install.sh wrote outside the project folder" || return 1
+  echo 'export const legacy = 1 // LINT-ERROR(old-rule)' >"$proj/src/legacy.ts"
+  echo 'export const outside = 1' >"$top/other/outside.ts"
+  commit_all "initial"
+
+  run_check
+  expect_status 0 || return 1
+  expect_step lint PASS 'no changed TypeScript files' || return 1
+
+  # Changes beside the project are not its business.
+  echo 'export const bad = 2 // LINT-ERROR(new-rule) @ts-ignore' >>"$top/other/outside.ts"
+  run_check
+  expect_status 0 || return 1
+  expect_step lint PASS 'no changed TypeScript files' || return 1
+  expect_step suppress PASS 'no new suppression' || return 1
+  run_check --if-changed
+  expect_output 'no relevant changes since HEAD' || return 1
+
+  # Changes inside it count on changed lines only, with paths that start at the project.
+  echo 'export const added = 2 // LINT-ERROR(new-rule)' >>"$proj/src/legacy.ts"
+  run_check
+  expect_status 1 || return 1
+  expect_step lint FAIL '1 ESLint error\(s\) on changed lines; 1 pre-existing' || return 1
+  expect_output '^src/legacy\.ts:2:1 +new-rule' || return 1
+  refute_output 'old-rule'
 }
 
 # ---- runner -------------------------------------------------------------------

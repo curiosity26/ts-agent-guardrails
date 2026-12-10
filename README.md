@@ -105,9 +105,45 @@ Or run the skill's `setup.sh` yourself. It takes the same options as `install.sh
 bash .agents/skills/ts-guardrails/scripts/setup.sh --react
 ```
 
-The CLI decides where the folder goes. For Claude Code alone it copies it to `.claude/skills/ts-guardrails/`, so use that path when you run the script yourself. For several agents it puts it in `.agents/skills/ts-guardrails/` and links the others to it. `setup.sh` works from either place, and the paths it writes into `AGENTS.md` and the Stop hook follow the skill. A skill installed globally, outside the project, can't be set up: `setup.sh` stops and says so.
+The CLI decides where the folder goes. For Claude Code alone it copies it to `.claude/skills/ts-guardrails/`, so use that path when you run the script yourself. For several agents it puts it in `.agents/skills/ts-guardrails/` and links the others to it. `setup.sh` works from either place, and the paths it writes into `AGENTS.md` and the Stop hook follow the skill.
 
 The `skills` CLI needs Node.js 22.20 or later, and sends usage data unless `DISABLE_TELEMETRY=1` or `DO_NOT_TRACK=1` is set.
+
+### Where it applies
+
+The skill applies to the folder it is installed in, and to everything below it. Nothing is detected or decided for you: where you install it is the scope.
+
+| Installed in | Applies to |
+|---|---|
+| The root of a repository | The whole repository. In a workspace, every package inherits it |
+| One package of a workspace | That package. Setup writes its files there, and its check looks at nothing outside it |
+| A subfolder of a larger repository | That subfolder, in the same way |
+| Your home folder, for your whole account | Nothing. `setup.sh` stops and says to install it into a project |
+
+A skills CLI installs into the folder you run it from, so running it inside `packages/web` gives that package its own install.
+
+With the skill at the root, one folder can still be different. Name the folder when setting up:
+
+```
+/ts-guardrails setup react packages/web
+```
+
+```bash
+bash .agents/skills/ts-guardrails/scripts/setup.sh --react packages/web
+```
+
+That folder gets its own `AGENTS.md` block and its own `.agents/ts-guardrails.layers`. The block holds only what the root doesn't already give, and points back at the root's copy of the skill. The nearest files win:
+
+| In the folder | Effect |
+|---|---|
+| `.agents/ts-guardrails.layers` | Its layers. Without `typescript`, the check's TypeScript steps leave the package out |
+| `.agents/ts-guardrails.env` | Its own `GUARDRAILS_TYPECHECK_CMD` and `GUARDRAILS_TEST_CMD`, run in that folder |
+| Its own install of the skill | That copy checks the package, and the root's check reports it as the `nested` step |
+
+Two limits come from how agents read rules files:
+
+- **A folder can add rules, not remove them.** With React at the root, a plain Node package still loads the React rules. Its block says they don't apply there, but can't unload them.
+- **Agents started at the root vary.** Claude Code reads a folder's own rules when it touches a file there. An agent that builds its list of rules once at start, as Codex does, won't see them unless it is started in that folder.
 
 ### What gets written
 
@@ -135,7 +171,7 @@ Then commit everything. The package is **vendored** on purpose: every agent, tea
 
 ## Updating
 
-Pull this repo and run `install.sh` on the project again. With a skills CLI, update the skill with the CLI (`npx skills update`), then set it up again with `/ts-guardrails setup` or `setup.sh`. Either way the skill folder, the layers file, and the `AGENTS.md` block are replaced. Your settings file, `CLAUDE.md`, and the rest of `AGENTS.md` are left alone. Project-specific rules belong in `AGENTS.md` outside the managed block. Org-wide changes belong in your fork of this repo: edit the guide, run `tools/split-guide.py`, and bump `VERSION` and `metadata.version` in `SKILL.md`.
+Pull this repo and run `install.sh` on the project again. With a skills CLI, update the skill with the CLI (`npx skills update`), then set it up again with `/ts-guardrails setup` or `setup.sh`. Either way the skill folder, the layers file, and the `AGENTS.md` block are replaced. Folders inside the project that have their own block are refreshed in the same run, each keeping its layers. A package with its own install of the skill is a project of its own: update it there. Your settings file, `CLAUDE.md`, and the rest of `AGENTS.md` are left alone. Project-specific rules belong in `AGENTS.md` outside the managed block. Org-wide changes belong in your fork of this repo: edit the guide, run `tools/split-guide.py`, and bump `VERSION` and `metadata.version` in `SKILL.md`.
 
 ## Linting is advisory
 
@@ -217,7 +253,7 @@ The check understands npm, yarn, pnpm and bun workspaces. It reads the packages 
 - **The root's scripts win.** A `typecheck`, `lint` or `test` script in the root `package.json` runs instead of the packages' own, and so does a command in the settings file.
 - **A root `tsconfig.json` is not type-checked by itself in a workspace.** It is usually a list of references or a base for the packages, and checks nothing. TypeScript files at the root that belong to no package are only covered by a root `typecheck` script.
 - **`--workspace NAME` checks one package**, named by its name or its folder, and counts only that package's changes for lint and suppressions. It runs the package's own scripts even when the root has scripts.
-- **Layers are for the whole repository.** A workspace with a React app and a plain Node package gets the React rules in both.
+- **A package's own files win.** Its own layers file, settings file or install of the skill overrides the root's for that package (see [Where it applies](#where-it-applies)).
 
 Requirements: bash, git, and Node.js 18+. The type-check step needs TypeScript. The ESLint path only uses `--format json`, which every ESLint version accepts, and it uses the copy of ESLint in the project's `node_modules`.
 
@@ -243,11 +279,15 @@ With `--claude-hook`, Claude runs `check.sh --if-changed` before it finishes a t
 - in a workspace, every package is checked with no scripts at the root, a type error names its package with a path from the root, a root `tsconfig.json` that only lists references doesn't turn an error into a pass, `--workspace` checks one package, and the root's scripts win when it has them;
 - with the ESLint configs in the packages, findings on changed lines count across packages, and a config with no ESLint installed is a SKIP;
 - the package manager comes from `packageManager`, then the lockfile, with a warning when they disagree or there are two lockfiles;
+- the skill installed in one package is set up and checked for that package alone, with nothing written at the root, and a project in a subfolder of a larger repository ignores changes beside it;
+- with the skill at the root, one folder can be given its own layers, its block adds only what the root lacks, and its own layers and settings change how the check treats it;
+- updating the project refreshes each such folder's block and keeps its layers, and leaves a package with its own install alone;
+- a package with its own install is checked by that copy, as the `nested` step;
 - `setup.sh`, run on a skill folder that something else put in the project, leaves the project exactly as `install.sh` does, works when the skill is in `.claude/skills/` instead, restores the scripts' executable bits, and refuses a skill that is outside the project.
 
 Those tests use a stand-in for ESLint (`tests/stub-eslint.mjs`) that prints ESLint's JSON format, so they need no packages. The real ESLint 10 was checked by hand to accept the options the check passes. The `skills` CLI, version 1.10.1, was checked by hand too: installed for Claude Code alone and for Claude Code with Codex, followed by `setup.sh`. The `/ts-guardrails setup` and `/ts-guardrails check` arguments were tried by hand in Claude Code. Workspaces were checked by hand with yarn 1.22 and pnpm 7.5, set up by those tools.
 
-**Not tested**: real ESLint 8 and 9 runs, Windows, bun, yarn 2 and later, a project that sits in a subfolder of a larger repository, installing from GitHub by name with a skills CLI, and the `setup` and `check` arguments in agents other than Claude Code.
+**Not tested**: real ESLint 8 and 9 runs, Windows, bun, yarn 2 and later, installing from GitHub by name with a skills CLI, and the `setup` and `check` arguments in agents other than Claude Code.
 
 ## Development
 

@@ -3,14 +3,14 @@ name: ts-guardrails
 description: Rules, references, and a verification script for writing, fixing, reviewing, and testing code, with layers for any project (testing practices), TypeScript, and React. Covers responding to tsc and ESLint errors without casts, any, non-null assertions, or suppression comments; type guards and data boundaries; discriminated unions and exhaustive switches; TSDoc docblocks; module and import rules; behavior-driven tests driven by user interactions; and React components, state, hooks, and rendering. Use whenever you edit .ts, .tsx, .mts, or .cts files, when a type-check, lint, or test run fails, when writing or changing tests in any language, or when reviewing such changes.
 compatibility: scripts/check.sh needs bash, git, and Node.js 18+. The type-check step needs TypeScript. The lint step is optional and runs whatever linter the project already has.
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
 ---
 
 # TypeScript guardrails
 
 TypeScript only helps when its errors are allowed to do their job. The quickest way to make a type error disappear (`any`, a cast, `!`, a suppression comment) removes the one signal that would have shown you the rest of the change. This skill gives you the rules, the background, and a check that tells you when you're done.
 
-The skill has three layers. A project installs the ones that describe it, and `.agents/ts-guardrails.layers` lists them:
+The skill has three layers. A project installs the ones that describe it, and `.agents/ts-guardrails.layers` lists them. The project is the folder this skill is installed in. A folder inside it can have a layers file of its own, which wins for the files in that folder:
 
 | Layer | Applies to | Core rules |
 |---|---|---|
@@ -20,7 +20,7 @@ The skill has three layers. A project installs the ones that describe it, and `.
 
 ## Setup
 
-When the user invokes this skill with `setup`, as in `/ts-guardrails setup react`, they are asking you to wire the skill into the project. Run `scripts/setup.sh` with `bash`, from the project root (the path is relative to this skill folder). That is the whole task. Don't go on to the workflow below.
+When the user invokes this skill with `setup`, as in `/ts-guardrails setup react`, they are asking you to wire the skill into the project. Run `scripts/setup.sh` with `bash` (the path is relative to this skill folder). It sets up the project this skill is installed in, wherever it is run from. That is the whole task. Don't go on to the workflow below.
 
 The word after `setup` names the layers. Each choice includes the ones before it:
 
@@ -30,9 +30,12 @@ The word after `setup` names the layers. Each choice includes the ones before it
 | `setup typescript` | `testing` and `typescript` | `--typescript` |
 | `setup react` | `testing`, `typescript` and `react` | `--react` |
 | `setup` | The layers the project already has | none |
+| `setup react packages/web` | The same choices, for one folder inside the project | the option, then the folder |
 
 - If the user says `setup` alone and the project has no `.agents/ts-guardrails.layers` file yet, ask which of the three fits. Don't pick for them.
 - If the user names several layers, pass the option for the last one in the table. If they ask for a layer without the ones before it, such as React without TypeScript, tell them what it includes before you run anything.
+- A folder after the layer sets that folder up on its own: it gets a rules block that adds to the project's, and its own layers file. Use it when the user names a folder, or says one package needs different layers from the rest. Never choose a folder for them.
+- Setting up the project also refreshes every folder inside it that already has its own block, keeping that folder's layers. After an update, one `setup` is enough.
 - Pass on any options the user adds: `--claude-hook`, `--no-claude` or `--copy`.
 - Afterwards, tell the user which layers the script reported, and repeat its "Next steps" as printed.
 
@@ -49,6 +52,7 @@ When the user invokes this skill with `check`, as in `/ts-guardrails check`, the
 
 - The type-check and the tests cover the whole project every time. Only the lint and suppression steps look at what changed.
 - In a workspace, the script checks every package and names the ones that failed. Use `--workspace` only when the user asks for one package.
+- The script checks the project this skill is installed in, wherever it is run from. A `nested` step is a package that has its own install of the skill, checked by that copy.
 - Report every step's status exactly as printed, including SKIP and WARN, then the errors the script shows. SKIP and WARN mean "not verified", so never sum the result up as passing when one is there.
 - If the script says it could not run, say why, and don't call the project checked.
 - If a step failed, say what failed and ask whether to fix it. Fixing follows the workflow below.
