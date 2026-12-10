@@ -19,7 +19,7 @@ check_rel=$skill_rel/scripts/check.sh
 hook_rel=$skill_rel/scripts/stop-hook.sh
 version=$(tr -d '[:space:]' <"$repo/VERSION")
 
-all_tests="install layers clean_pass type_error cross_file_error lint_changed_lines suppressions \
+all_tests="install layers setup_script clean_pass type_error cross_file_error lint_changed_lines suppressions \
 lint_is_optional guards tests_step if_changed_and_hook testing_only custom_commands"
 
 keep=0
@@ -107,6 +107,17 @@ run_check() {
 run_install() {  # install.sh options...
   last="install.sh $*"
   out=$("$repo/install.sh" "$@" "$proj" 2>&1)
+  status=$?
+}
+
+# run_setup DIR SCRIPT [options...]: runs the skill's own setup.sh from DIR, the way someone
+# would after a skills CLI put the skill in the project. It goes through bash because a CLI
+# may not keep the script executable.
+run_setup() {
+  local dir=$1 script=$2
+  shift 2
+  last="setup.sh $*"
+  out=$(cd "$dir" && bash "$script" "$@" 2>&1)
   status=$?
 }
 
@@ -204,6 +215,68 @@ test_layers() {
   refute_in_file AGENTS.md '^### TypeScript$' || return 1
   refute_output 'lint rules' || return 1
   [ "$(grep -c '^<!-- BEGIN ts-guardrails ' "$proj/AGENTS.md")" = 1 ] || fail "AGENTS.md has more than one rules block"
+}
+
+test_setup_script() {
+  # A skills CLI puts the skill folder in the project and does nothing else.
+  proj="$work/setup script"
+  mkdir -p "$proj/$skill_rel" "$proj/src"
+  git -C "$proj" init -q -b main
+  cp -R "$repo/skills/ts-guardrails/." "$proj/$skill_rel/"
+  chmod -x "$proj/$skill_rel"/scripts/*
+
+  run_setup "$proj" "$skill_rel/scripts/setup.sh" --react --claude-hook
+  expect_status 0 || return 1
+  expect_in_file AGENTS.md "^<!-- BEGIN ts-guardrails v$version" || return 1
+  expect_in_file AGENTS.md '^### React$' || return 1
+  expect_in_file CLAUDE.md '^@AGENTS\.md$' || return 1
+  [ -x "$proj/$check_rel" ] || fail "setup.sh left check.sh not executable" || return 1
+  [ -f "$proj/.claude/skills/ts-guardrails/SKILL.md" ] || fail "the .claude/skills link doesn't resolve" || return 1
+
+  # It leaves the project exactly as install.sh does.
+  local reference="$work/setup reference" file
+  mkdir -p "$reference"
+  git -C "$reference" init -q -b main
+  "$repo/install.sh" --react --claude-hook "$reference" >/dev/null 2>&1 || fail "install.sh failed on the reference project" || return 1
+  for file in AGENTS.md CLAUDE.md .agents/ts-guardrails.layers .agents/ts-guardrails.env .claude/settings.json; do
+    cmp -s "$proj/$file" "$reference/$file" || fail "$file differs between setup.sh and install.sh" || return 1
+  done
+  [ "$(readlink "$proj/.claude/skills/ts-guardrails")" = "$(readlink "$reference/.claude/skills/ts-guardrails")" ] ||
+    fail "the .claude/skills link differs between setup.sh and install.sh" || return 1
+
+  # Running it again changes nothing, and keeps the layers. This time it runs from a
+  # subfolder, through the .claude/skills link.
+  commit_all "set up"
+  run_setup "$proj/src" "../.claude/skills/ts-guardrails/scripts/setup.sh" --claude-hook
+  expect_status 0 || return 1
+  [ -z "$(git -C "$proj" status --porcelain)" ] || fail "re-running setup.sh changed files: $(git -C "$proj" status --porcelain)" || return 1
+  expect_in_file .agents/ts-guardrails.layers '^testing typescript react$' || return 1
+
+  # A CLI that copies the skill straight into .claude/skills: the paths follow the skill,
+  # and the skill is not replaced by a link to itself.
+  proj="$work/setup claude only"
+  mkdir -p "$proj/.claude/skills/ts-guardrails"
+  git -C "$proj" init -q -b main
+  cp -R "$repo/skills/ts-guardrails/." "$proj/.claude/skills/ts-guardrails/"
+  run_setup "$proj" ".claude/skills/ts-guardrails/scripts/setup.sh"
+  expect_status 0 || return 1
+  [ ! -L "$proj/.claude/skills/ts-guardrails" ] && [ -f "$proj/.claude/skills/ts-guardrails/SKILL.md" ] ||
+    fail "setup.sh replaced the skill it was run from" || return 1
+  expect_in_file AGENTS.md '`\.claude/skills/ts-guardrails/references/diagnostics\.md`' || return 1
+  expect_in_file AGENTS.md '^    \.claude/skills/ts-guardrails/scripts/check\.sh$' || return 1
+  expect_output '\./\.claude/skills/ts-guardrails/assets/tsconfig\.guardrails\.json' || return 1
+
+  # A skill installed outside the project, as a global install is, sets nothing up.
+  local outside="$work/setup home/.claude/skills/ts-guardrails"
+  mkdir -p "$outside"
+  cp -R "$repo/skills/ts-guardrails/." "$outside/"
+  proj="$work/setup outside"
+  mkdir -p "$proj"
+  git -C "$proj" init -q -b main
+  run_setup "$proj" "$outside/scripts/setup.sh"
+  expect_status 1 || return 1
+  expect_output 'not inside the project' || return 1
+  [ ! -e "$proj/AGENTS.md" ] || fail "setup.sh wrote into a project the skill is not in"
 }
 
 test_clean_pass() {
@@ -439,6 +512,7 @@ test_if_changed_and_hook() {
   out=$(cd "$proj" && echo '{}' | CLAUDE_PROJECT_DIR="$proj" "./$hook_rel" 2>&1); status=$?
   expect_status 2 || return 1
   expect_output 'The ts-guardrails check failed' || return 1
+  expect_output 'then run \.agents/skills/ts-guardrails/scripts/check\.sh again' || return 1
   expect_output 'error TS2322' || return 1
   out=$(cd "$proj" && echo '{"stop_hook_active": true}' | CLAUDE_PROJECT_DIR="$proj" "./$hook_rel" 2>&1); status=$?
   expect_status 0

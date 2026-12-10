@@ -25,9 +25,10 @@ The rules come in three layers, from the most general to the most specific. A pr
 ## Layout
 
 ```
-install.sh                    installs or updates the package in a project
+install.sh                    copies the skill into a project, then runs its setup.sh
 VERSION
 guide/code-style-guide.md     the full guide, in one file: the source for most references
+docs/                         research behind the guide: what was measured and why the rules say what they do
 tools/split-guide.py          splits the guide into the skill's reference files
 skills/ts-guardrails/         the Agent Skill, vendored into each project as-is
   SKILL.md
@@ -35,6 +36,7 @@ skills/ts-guardrails/         the Agent Skill, vendored into each project as-is
   scripts/check.sh            the definition of done
   scripts/changed-lines.mjs   keeps only the findings on changed lines
   scripts/stop-hook.sh        Claude Code Stop hook
+  scripts/setup.sh            wires the skill into the project it is installed in
   assets/tsconfig.guardrails.json
   assets/ts-guardrails.env.example
 tests/run.sh                  end-to-end tests against a fixture project
@@ -42,9 +44,18 @@ tests/validate-skill.py       checks the skill against the Agent Skills spec
 .github/workflows/ci.yml      runs both on every pull request
 ```
 
-`guide/code-style-guide.md` is the single source for the guide. Edit it, then run `tools/split-guide.py` to regenerate the reference files. The validator fails when they're out of date. Three kinds of reference are written by hand: the `core-rules*.md` files, which `install.sh` copies into `AGENTS.md`, and `diagnostics.md`.
+`guide/code-style-guide.md` is the single source for the guide. Edit it, then run `tools/split-guide.py` to regenerate the reference files. The validator fails when they're out of date. Three kinds of reference are written by hand: the `core-rules*.md` files, which the skill's `setup.sh` copies into `AGENTS.md`, and `diagnostics.md`.
 
 ## Install into a project
+
+There are two ways to install. Both leave the project the same, and both end with files to commit.
+
+| Way | Steps |
+|---|---|
+| [With a clone](#with-a-clone) | Clone this repo, then run `install.sh` on the project |
+| [With a skills CLI](#with-a-skills-cli) | `npx skills add`, then `/ts-guardrails setup` in the agent |
+
+### With a clone
 
 ```bash
 git clone https://github.com/curiosity26/ts-agent-guardrails.git ~/src/ts-agent-guardrails
@@ -56,9 +67,9 @@ git clone https://github.com/curiosity26/ts-agent-guardrails.git ~/src/ts-agent-
 
 | Option | Effect |
 |---|---|
-| `--react` | Install all three layers |
-| `--typescript` | Install the `testing` and `typescript` layers (the default for a new install) |
-| `--testing-only` | Install only the `testing` layer, for projects that don't use TypeScript |
+| `--testing-only` | Install one layer: `testing`. For projects that don't use TypeScript |
+| `--typescript` | Install two layers: `testing` and `typescript` (the default for a new install) |
+| `--react` | Install all three layers: `testing`, `typescript` and `react` |
 | `--claude-hook` | Also registers a Claude Code Stop hook that runs the check before Claude finishes (needs `jq`, otherwise it prints the snippet) |
 | `--no-claude` | Skip the Claude Code adapter |
 | `--copy` | Copy the skill into `.claude/skills` instead of symlinking it (for Windows) |
@@ -66,29 +77,64 @@ git clone https://github.com/curiosity26/ts-agent-guardrails.git ~/src/ts-agent-
 
 With no layer option, an update keeps the layers the project already has.
 
-What it writes:
+### With a skills CLI
+
+A skills CLI such as Vercel's [`skills`](https://github.com/vercel-labs/skills) can put the skill in a project without a clone. It installs the skill folder and nothing else, so the skill has to be set up afterwards. Setup does everything `install.sh` does after copying the folder.
+
+```bash
+npx skills add curiosity26/ts-agent-guardrails
+```
+
+Then ask the agent to set it up, in an agent that can invoke a skill by name, such as Claude Code:
+
+```
+/ts-guardrails setup react
+```
+
+| What you type | Layers turned on |
+|---|---|
+| `/ts-guardrails setup testing` | `testing` |
+| `/ts-guardrails setup typescript` | `testing` and `typescript` |
+| `/ts-guardrails setup react` | `testing`, `typescript` and `react` |
+| `/ts-guardrails setup` | The layers the project already has |
+
+Or run the skill's `setup.sh` yourself. It takes the same options as `install.sh`, except `--force`:
+
+```bash
+bash .agents/skills/ts-guardrails/scripts/setup.sh --react
+```
+
+The CLI decides where the folder goes. For Claude Code alone it copies it to `.claude/skills/ts-guardrails/`, so use that path when you run the script yourself. For several agents it puts it in `.agents/skills/ts-guardrails/` and links the others to it. `setup.sh` works from either place, and the paths it writes into `AGENTS.md` and the Stop hook follow the skill. A skill installed globally, outside the project, can't be set up: `setup.sh` stops and says so.
+
+The `skills` CLI needs Node.js 22.20 or later, and sends usage data unless `DISABLE_TELEMETRY=1` or `DO_NOT_TRACK=1` is set.
+
+### What gets written
+
+Either way, the project ends up with these:
 
 | Path | Behavior on re-run |
 |---|---|
-| `.agents/skills/ts-guardrails/` | Replaced. Refuses if you have uncommitted edits there. |
+| `.agents/skills/ts-guardrails/` | Replaced by `install.sh`, which refuses if you have uncommitted edits there. A skills CLI manages its own copy. |
 | `AGENTS.md` | Only the block between `BEGIN`/`END ts-guardrails` markers is replaced. Your other content stays. |
 | `.agents/ts-guardrails.layers` | Replaced with the chosen layers |
 | `.agents/ts-guardrails.env` | Created once, never overwritten. Project settings live here. |
 | `CLAUDE.md` | Adds `@AGENTS.md` if it isn't already there |
-| `.claude/skills/ts-guardrails` | Symlink to the vendored skill |
+| `.claude/skills/ts-guardrails` | Symlink to the vendored skill, unless the skill itself is there |
 | `.claude/settings.json` | Stop hook, with `--claude-hook` only. Existing settings are merged, not replaced. |
 
-The installer never edits `package.json`, `tsconfig.json`, or your lint config. For TypeScript projects, it prints one step for you to do: make `tsconfig.json` extend the required compiler options.
+Neither way edits `package.json`, `tsconfig.json`, or your lint config. For TypeScript projects, setup prints one step for you to do: make `tsconfig.json` extend the required compiler options.
 
 ```json
 { "extends": "./.agents/skills/ts-guardrails/assets/tsconfig.guardrails.json" }
 ```
 
+Use the path that setup prints. It starts with `./.claude/skills/` when a skills CLI put the skill there.
+
 Then commit everything. The package is **vendored** on purpose: every agent, teammate, and CI run sees the same version, with no network access and no per-machine setup. The version is recorded in the `AGENTS.md` marker.
 
 ## Updating
 
-Pull this repo and run `install.sh` on the project again. The skill folder, the layers file, and the `AGENTS.md` block are replaced. Your settings file, `CLAUDE.md`, and the rest of `AGENTS.md` are left alone. Project-specific rules belong in `AGENTS.md` outside the managed block. Org-wide changes belong in your fork of this repo: edit the guide, run `tools/split-guide.py`, and bump `VERSION` and `metadata.version` in `SKILL.md`.
+Pull this repo and run `install.sh` on the project again. With a skills CLI, update the skill with the CLI (`npx skills update`), then set it up again with `/ts-guardrails setup` or `setup.sh`. Either way the skill folder, the layers file, and the `AGENTS.md` block are replaced. Your settings file, `CLAUDE.md`, and the rest of `AGENTS.md` are left alone. Project-specific rules belong in `AGENTS.md` outside the managed block. Org-wide changes belong in your fork of this repo: edit the guide, run `tools/split-guide.py`, and bump `VERSION` and `metadata.version` in `SKILL.md`.
 
 ## Linting is advisory
 
@@ -121,6 +167,8 @@ Skill discovery paths still differ between agents and versions. Check each vendo
 .agents/skills/ts-guardrails/scripts/check.sh --base origin/main  # in CI: "changed" means vs main
 .agents/skills/ts-guardrails/scripts/check.sh --lint-all          # lint the whole project
 ```
+
+If a skills CLI put the skill under `.claude/skills/`, the script is at `.claude/skills/ts-guardrails/scripts/check.sh`.
 
 The steps:
 
@@ -159,11 +207,12 @@ With `--claude-hook`, Claude runs `check.sh --if-changed` before it finishes a t
 - `--if-changed` and the Stop hook skip, block, and pass as described;
 - a project with only the `testing` layer runs the test step alone;
 - custom commands work;
-- `install.sh` keeps existing `AGENTS.md`, `CLAUDE.md`, and `settings.json` content, re-running it changes nothing, an update keeps the project's layers, and replacing a locally edited skill needs `--force`.
+- `install.sh` keeps existing `AGENTS.md`, `CLAUDE.md`, and `settings.json` content, re-running it changes nothing, an update keeps the project's layers, and replacing a locally edited skill needs `--force`;
+- `setup.sh`, run on a skill folder that something else put in the project, leaves the project exactly as `install.sh` does, works when the skill is in `.claude/skills/` instead, restores the scripts' executable bits, and refuses a skill that is outside the project.
 
-Those tests use a stand-in for ESLint (`tests/stub-eslint.mjs`) that prints ESLint's JSON format, so they need no packages. The real ESLint 10 was checked by hand to accept the options the check passes.
+Those tests use a stand-in for ESLint (`tests/stub-eslint.mjs`) that prints ESLint's JSON format, so they need no packages. The real ESLint 10 was checked by hand to accept the options the check passes. The `skills` CLI, version 1.10.1, was checked by hand too: installed for Claude Code alone and for Claude Code with Codex, followed by `setup.sh`. The `/ts-guardrails setup` argument was tried by hand in Claude Code.
 
-**Not tested**: real ESLint 8 and 9 runs, Windows, pnpm, yarn and bun projects, and monorepos.
+**Not tested**: real ESLint 8 and 9 runs, Windows, pnpm, yarn and bun projects, monorepos, installing from GitHub by name with a skills CLI, and the `setup` argument in agents other than Claude Code.
 
 ## Development
 

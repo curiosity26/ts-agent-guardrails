@@ -3,7 +3,7 @@ name: ts-guardrails
 description: Rules, references, and a verification script for writing, fixing, reviewing, and testing code, with layers for any project (testing practices), TypeScript, and React. Covers responding to tsc and ESLint errors without casts, any, non-null assertions, or suppression comments; type guards and data boundaries; discriminated unions and exhaustive switches; TSDoc docblocks; module and import rules; behavior-driven tests driven by user interactions; and React components, state, hooks, and rendering. Use whenever you edit .ts, .tsx, .mts, or .cts files, when a type-check, lint, or test run fails, when writing or changing tests in any language, or when reviewing such changes.
 compatibility: scripts/check.sh needs bash, git, and Node.js 18+. The type-check step needs TypeScript. The lint step is optional and runs whatever linter the project already has.
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # TypeScript guardrails
@@ -18,10 +18,28 @@ The skill has three layers. A project installs the ones that describe it, and `.
 | `typescript` | Any TypeScript project | [references/core-rules-typescript.md](references/core-rules-typescript.md) |
 | `react` | React and React Native apps | [references/core-rules-react.md](references/core-rules-react.md) |
 
+## Setup
+
+When the user invokes this skill with `setup`, as in `/ts-guardrails setup react`, they are asking you to wire the skill into the project. Run `scripts/setup.sh` with `bash`, from the project root (the path is relative to this skill folder). That is the whole task. Don't go on to the workflow below.
+
+The word after `setup` names the layers. Each choice includes the ones before it:
+
+| The user says | Layers turned on | Option to pass |
+|---|---|---|
+| `setup testing` | `testing` | `--testing-only` |
+| `setup typescript` | `testing` and `typescript` | `--typescript` |
+| `setup react` | `testing`, `typescript` and `react` | `--react` |
+| `setup` | The layers the project already has | none |
+
+- If the user says `setup` alone and the project has no `.agents/ts-guardrails.layers` file yet, ask which of the three fits. Don't pick for them.
+- If the user names several layers, pass the option for the last one in the table. If they ask for a layer without the ones before it, such as React without TypeScript, tell them what it includes before you run anything.
+- Pass on any options the user adds: `--claude-hook`, `--no-claude` or `--copy`.
+- Afterwards, tell the user which layers the script reported, and repeat its "Next steps" as printed.
+
 ## Workflow
 
 1. **Before editing**, find the project's TypeScript version, `tsconfig.json`, package manager, test runner, and lint config. Read the docblocks of the functions and types you're about to use or change.
-2. **While editing**, follow the core rules for the project's layers. If the project's `AGENTS.md` already contains the `ts-guardrails` block, you have already read them.
+2. **While editing**, follow the core rules for the project's layers. If the project's `AGENTS.md` already contains the `ts-guardrails` block, you have already read them. If it has no such block, the skill was installed without being set up: read the core rules for the layers that fit the project, and suggest setting it up (see [Setup](#setup)).
 3. **When a type-check, lint, or test run fails**, read [diagnostics](references/diagnostics.md) before you change code to make the error go away.
 4. **Before saying you're done**, run `scripts/check.sh` from the project root (the path is relative to this skill folder). Report every step's status exactly as printed, including SKIP and WARN.
 
@@ -51,6 +69,7 @@ Load these when the situation calls for them:
 - `scripts/check.sh` is the definition of done. It type-checks the whole project, runs the project's linter on your changes if it has one, looks for new suppression comments, and runs the tests. Run it with `--help` to see its options. Project settings live in `.agents/ts-guardrails.env`.
 - `scripts/changed-lines.mjs` is the helper `check.sh` uses to keep only the findings on changed lines. You don't run it yourself.
 - `scripts/stop-hook.sh` is a Claude Code `Stop` hook that runs the check before the agent finishes.
+- `scripts/setup.sh` wires the skill into the project it is installed in: the core rules block in `AGENTS.md`, the layers and settings files, and the Claude Code adapter. The package's installer runs it. After a skills CLI installs or updates the skill, it has to be run again, which the user asks for with `setup` (see [Setup](#setup)). Run it with `--help` to see its options.
 - `assets/tsconfig.guardrails.json` holds the required compiler options, for a project's `tsconfig.json` to extend.
 - `assets/ts-guardrails.env.example` is the settings template.
 

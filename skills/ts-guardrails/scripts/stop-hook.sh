@@ -3,7 +3,7 @@
 # finishes. If the check fails, block once (exit 2) and send the summary back to
 # the agent. Other agents with stop hooks can reuse this with their own exit protocol.
 #
-# Register it in .claude/settings.json (install.sh --claude-hook does this):
+# Register it in .claude/settings.json (setup.sh --claude-hook does this):
 #   {"hooks": {"Stop": [{"hooks": [{"type": "command", "timeout": 900,
 #     "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/skills/ts-guardrails/scripts/stop-hook.sh"}]}]}}
 
@@ -20,6 +20,8 @@ if [ -n "${CLAUDE_PROJECT_DIR:-}" ] && ! cd "$CLAUDE_PROJECT_DIR"; then
   exit 2
 fi
 
+# The check's path as the agent should type it: relative to the project when it is inside it.
+check=${here#"$PWD"/}/check.sh
 output=$("$here/check.sh" --if-changed 2>&1)
 status=$?
 [ $status = 0 ] && exit 0
@@ -28,7 +30,7 @@ status=$?
   if [ $status = 2 ]; then
     echo "The ts-guardrails check could not run. Tell the user why; don't claim the change is verified."
   else
-    echo "The ts-guardrails check failed. Fix the cause (don't cast, add any, suppress errors, or weaken the check), then run .agents/skills/ts-guardrails/scripts/check.sh again. If you can't fix it, explain why to the user."
+    echo "The ts-guardrails check failed. Fix the cause (don't cast, add any, suppress errors, or weaken the check), then run $check again. If you can't fix it, explain why to the user."
   fi
   echo
   printf '%s\n' "$output" | tail -n 100
