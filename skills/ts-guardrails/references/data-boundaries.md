@@ -12,9 +12,37 @@ A boundary is anywhere data enters the app from code TypeScript can't see: a ser
 - **`unknown` is only a guard's input.** It appears as a guard's parameter, as a caught error, or briefly as the raw value on its way into a guard. Never read properties off an `unknown` value outside a guard.
 - **CI fails when generated types are stale.** A CI job regenerates them and fails if the result differs from what's committed.
 
+Don't:
+
+```ts
+// ❌ Don't
+// api/fetchListItems.ts (anti-pattern)
+
+/** One item in a list. Written by hand to match the server's `ListItem`. */
+export type ListItem = { // ❌ a hand-written copy of a type the server owns
+	id: string
+	label: string
+}
+
+/** Loads the items of one list from the server. */
+export const fetchListItems = async (listId: string): Promise<ListItem[]> => {
+	const response = await fetch(`/api/lists/${listId}/items`) // ❌ never checks `response.ok`
+	const data = await response.json()
+
+	return data as ListItem[] // ❌ `as` claims a shape nothing checked
+}
+```
+
+Problems with this version:
+
+- `ListItem` is a hand-written copy of a type the server owns. When the server changes it, nothing tells the client.
+- `response.json()` returns `any`, and `as ListItem[]` claims a shape that was never checked. A bad response fails later, far from the cause.
+- A failed response is never checked, so an error body is returned as if it were a list.
+
 Do:
 
 ```ts
+// ✅ Do
 // api/generated/ListItem.ts
 
 // Generated from the server's OpenAPI schema. Do not edit.
@@ -27,6 +55,7 @@ export type ListItem = {
 ```
 
 ```ts
+// ✅ Do
 // api/FieldTypes.ts
 
 /** The name `typeof` returns for a field's type. Only strings, numbers and booleans are supported. */
@@ -50,6 +79,7 @@ export type FieldTypes<T> = {
 ```
 
 ```ts
+// ✅ Do
 // api/isListItem.ts
 
 import type { FieldTypes } from './FieldTypes'
@@ -81,6 +111,7 @@ export const isListItem = (value: unknown): value is ListItem => {
 If the server adds a `createdAt: string` field and the types are regenerated, `listItemFields` fails to compile with `Property 'createdAt' is missing`, until the guard checks it too.
 
 ```ts
+// ✅ Do
 // api/fetchListItems.ts
 
 import type { ListItem } from './generated/ListItem'
@@ -108,29 +139,3 @@ export const fetchListItems = async (listId: string): Promise<readonly ListItem[
 	return data
 }
 ```
-
-Don't:
-
-```ts
-// api/fetchListItems.ts
-
-/** One item in a list. Written by hand to match the server's `ListItem`. */
-export type ListItem = {
-	id: string
-	label: string
-}
-
-/** Loads the items of one list from the server. */
-export const fetchListItems = async (listId: string): Promise<ListItem[]> => {
-	const response = await fetch(`/api/lists/${listId}/items`)
-	const data = await response.json()
-
-	return data as ListItem[]
-}
-```
-
-Problems with this version:
-
-- `ListItem` is a hand-written copy of a type the server owns. When the server changes it, nothing tells the client.
-- `response.json()` returns `any`, and `as ListItem[]` claims a shape that was never checked. A bad response fails later, far from the cause.
-- A failed response is never checked, so an error body is returned as if it were a list.

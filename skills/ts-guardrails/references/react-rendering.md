@@ -34,42 +34,11 @@ A remount costs more than any re-render. The component's state is lost, all its 
 - **An effect that follows a continuous input doesn't go through state.** Hover styles, scroll-linked effects, dragging and animation belong in CSS, or in a ref with a direct write to the element. On React Native, use an animated value (see [Platform Notes: React Native](react-native.md#platform-notes-react-native)).
 - **Never read the clock or a random number while rendering.** `Date.now()`, `new Date()` and `Math.random()` give a different answer on every call, and the React Compiler caches the first answer for good. Read the time through a subscription (see [Values That Change on Their Own](#values-that-change-on-their-own)), or inside an event handler at the moment it's needed.
 
-Do:
-
-```tsx
-// features/layout/SplitHandle.tsx
-
-import { type FC, type PointerEvent, useRef } from 'react'
-
-/** What a parent passes to `SplitHandle`. */
-export type SplitHandleProps = {
-	/** Called once when a drag ends, with how far the handle moved to the right, in pixels. */
-	readonly onResize: (deltaX: number) => void
-}
-
-/** A bar the user drags sideways to resize the panel next to it. */
-export const SplitHandle: FC<SplitHandleProps> = ({ onResize }) => {
-	const startXRef = useRef<number | null>(null)
-
-	const startDrag = (event: PointerEvent<HTMLDivElement>) => {
-		startXRef.current = event.clientX
-	}
-
-	const endDrag = (event: PointerEvent<HTMLDivElement>) => {
-		if (startXRef.current !== null) {
-			onResize(event.clientX - startXRef.current)
-			startXRef.current = null
-		}
-	}
-
-	return <div role="separator" aria-orientation="vertical" onPointerDown={startDrag} onPointerUp={endDrag} />
-}
-```
-
 Don't:
 
 ```tsx
-// features/layout/SplitHandle.tsx
+// ❌ Don't
+// features/layout/SplitHandle.tsx (anti-pattern)
 
 import { type FC, type PointerEvent, useState } from 'react'
 
@@ -81,8 +50,8 @@ export type SplitHandleProps = {
 
 /** A bar the user drags sideways to resize the panel next to it. */
 export const SplitHandle: FC<SplitHandleProps> = ({ onResize }) => {
-	const [startX, setStartX] = useState<number | null>(null)
-	const [currentX, setCurrentX] = useState(0)
+	const [startX, setStartX] = useState<number | null>(null) // ❌ never drawn; use a ref
+	const [currentX, setCurrentX] = useState(0) // ❌ renders on every pointer move
 
 	const startDrag = (event: PointerEvent<HTMLDivElement>) => {
 		setStartX(event.clientX)
@@ -116,6 +85,39 @@ Problems with this version:
 - `startX` and `currentX` are never drawn. They're only read when the drag ends, so they belong in a ref.
 - `currentX` is set on every pointer move, so the component re-renders many times a second while the pointer is over it, to draw the same `div`.
 
+Do:
+
+```tsx
+// ✅ Do
+// features/layout/SplitHandle.tsx
+
+import { type FC, type PointerEvent, useRef } from 'react'
+
+/** What a parent passes to `SplitHandle`. */
+export type SplitHandleProps = {
+	/** Called once when a drag ends, with how far the handle moved to the right, in pixels. */
+	readonly onResize: (deltaX: number) => void
+}
+
+/** A bar the user drags sideways to resize the panel next to it. */
+export const SplitHandle: FC<SplitHandleProps> = ({ onResize }) => {
+	const startXRef = useRef<number | null>(null)
+
+	const startDrag = (event: PointerEvent<HTMLDivElement>) => {
+		startXRef.current = event.clientX
+	}
+
+	const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+		if (startXRef.current !== null) {
+			onResize(event.clientX - startXRef.current)
+			startXRef.current = null
+		}
+	}
+
+	return <div role="separator" aria-orientation="vertical" onPointerDown={startDrag} onPointerUp={endDrag} />
+}
+```
+
 ### Values That Change on Their Own
 
 The time, the scroll position, the pointer, the window's size, a socket and an upload's progress all change without the user doing anything in the component. For values like these:
@@ -131,9 +133,73 @@ The file that owns a subscription keeps a set of listeners in module scope, and 
 - It starts with the first subscriber and stops with the last, so nothing outlives the components that use it.
 - It keeps no copy of the value when the source can be asked for it, as the clock and the window can. A source that can't be asked, like a socket, may keep its latest message, and drops it when the last subscriber leaves.
 
+Don't:
+
+```ts
+// ❌ Don't
+// hooks/useNow.ts (anti-pattern)
+
+import { useEffect, useState } from 'react'
+
+/** Gives the current time as an ISO 8601 string, updated every second. */
+export const useNow = (): string => {
+	const [now, setNow] = useState(() => new Date().toISOString())
+
+	useEffect(() => {
+		const timer = setInterval(() => { // ❌ a timer and a render for every caller
+			setNow(new Date().toISOString())
+		}, 1000)
+
+		return () => {
+			clearInterval(timer)
+		}
+	}, [])
+
+	return now
+}
+```
+
+```tsx
+// ❌ Don't
+// features/tasks/TaskList/TaskList.tsx (anti-pattern)
+
+import type { FC } from 'react'
+
+import type { Task } from '@/features/tasks/Task'
+import { useNow } from '@/hooks/useNow'
+
+import { TaskRow } from './TaskRow'
+
+/** What a parent passes to `TaskList`. */
+export type TaskListProps = {
+	/** The tasks to show, in order. */
+	readonly tasks: readonly Task[]
+}
+
+/** Shows the user's tasks, and marks the overdue ones. */
+export const TaskList: FC<TaskListProps> = ({ tasks }) => {
+	const now = useNow() // ❌ draws nothing from it, and renders every row every second
+
+	return (
+		<ul>
+			{tasks.map((task) => (
+				<TaskRow key={task.id} task={task} now={now} />
+			))}
+		</ul>
+	)
+}
+```
+
+Problems with this version:
+
+- `now` changes every second, but a row only looks different at the moment its task becomes overdue. With 20 tasks, the rows render 1,200 times a minute to draw the same thing. In the version above, one `DueBadge` renders once.
+- `TaskList` draws nothing from `now`. It holds the value only to pass it down, so it re-renders every second too.
+- Each component that calls `useNow` gets its own timer and its own render. Moving the call into each row would stop `TaskList` re-rendering, and start 20 timers.
+
 Do:
 
 ```ts
+// ✅ Do
 // shared/subscribeToClock.ts
 
 const listeners = new Set<() => void>()
@@ -169,6 +235,7 @@ export const subscribeToClock = (onTick: () => void): (() => void) => {
 ```
 
 ```ts
+// ✅ Do
 // hooks/useIsPast.ts
 
 import { useSyncExternalStore } from 'react'
@@ -192,6 +259,7 @@ export const useIsPast = (isoTime: string): boolean => {
 ```
 
 ```tsx
+// ✅ Do
 // features/tasks/TaskList/DueBadge.tsx
 
 import type { FC } from 'react'
@@ -214,67 +282,6 @@ export const DueBadge: FC<DueBadgeProps> = ({ dueAt }) => {
 
 A clock that shows hours and minutes uses the same subscription, with a snapshot rounded down to the minute. Its component then renders once a minute.
 
-Don't:
-
-```ts
-// hooks/useNow.ts
-
-import { useEffect, useState } from 'react'
-
-/** Gives the current time as an ISO 8601 string, updated every second. */
-export const useNow = (): string => {
-	const [now, setNow] = useState(() => new Date().toISOString())
-
-	useEffect(() => {
-		const timer = setInterval(() => {
-			setNow(new Date().toISOString())
-		}, 1000)
-
-		return () => {
-			clearInterval(timer)
-		}
-	}, [])
-
-	return now
-}
-```
-
-```tsx
-// features/tasks/TaskList/TaskList.tsx
-
-import type { FC } from 'react'
-
-import type { Task } from '@/features/tasks/Task'
-import { useNow } from '@/hooks/useNow'
-
-import { TaskRow } from './TaskRow'
-
-/** What a parent passes to `TaskList`. */
-export type TaskListProps = {
-	/** The tasks to show, in order. */
-	readonly tasks: readonly Task[]
-}
-
-/** Shows the user's tasks, and marks the overdue ones. */
-export const TaskList: FC<TaskListProps> = ({ tasks }) => {
-	const now = useNow()
-
-	return (
-		<ul>
-			{tasks.map((task) => (
-				<TaskRow key={task.id} task={task} now={now} />
-			))}
-		</ul>
-	)
-}
-```
-
-Problems with this version:
-
-- `now` changes every second, but a row only looks different at the moment its task becomes overdue. With 20 tasks, the rows render 1,200 times a minute to draw the same thing. In the version above, one `DueBadge` renders once.
-- `TaskList` draws nothing from `now`. It holds the value only to pass it down, so it re-renders every second too.
-- Each component that calls `useNow` gets its own timer and its own render. Moving the call into each row would stop `TaskList` re-rendering, and start 20 timers.
-
 ### Subscribe Where It's Drawn
 
 - **The component that draws a changing value is the one that subscribes to it.** It calls the hook, reads the context or reads the store itself (see [Decomposition](react-components.md#decomposition)). Don't hold the value in an ancestor and pass it down. Every component it passes through re-renders with it.
@@ -287,9 +294,43 @@ Problems with this version:
 - **Read a context in a component that's on screen.** A component that reads a context and then returns `null` still re-renders when the context changes. Move the read into a child that's only rendered when there's something to show.
 - **Call `useTransition` and `useFormStatus` in the control that shows the pending state.** Each one re-renders the component that calls it when the pending state starts and again when it ends. In a button, that's the button. In a screen, it's the screen.
 
+Don't:
+
+```tsx
+// ❌ Don't
+// features/chat/ChatScreen/ChatScreen.tsx (anti-pattern)
+
+import { type FC, useState } from 'react'
+
+import { useChat } from '@/features/chat/useChat'
+
+import { MessageComposer } from './MessageComposer'
+import { MessageList } from './MessageList'
+
+/** The chat screen: the conversation so far, and a box to write the next message. */
+export const ChatScreen: FC = () => {
+	const { sendMessage } = useChat() // ❌ called only to pass down
+	const [draft, setDraft] = useState('') // ❌ never drawn here; renders the screen on every keystroke
+
+	return (
+		<main>
+			<MessageList />
+			<MessageComposer draft={draft} onDraftChange={setDraft} onSend={() => sendMessage(draft)} />
+		</main>
+	)
+}
+```
+
+Problems with this version:
+
+- `ChatScreen` re-renders on every keystroke, and it draws nothing from `draft`.
+- `onSend` reads `draft`, so it's a new function on every keystroke. Anything it's passed to re-renders with it.
+- `ChatScreen` calls `useChat` only to hand `sendMessage` to its child.
+
 Do:
 
 ```tsx
+// ✅ Do
 // features/chat/ChatScreen/ChatScreen.tsx
 
 import type { FC } from 'react'
@@ -309,6 +350,7 @@ export const ChatScreen: FC = () => {
 ```
 
 ```tsx
+// ✅ Do
 // features/chat/ChatScreen/MessageComposer.tsx
 
 import { type FC, type FormEvent, useState } from 'react'
@@ -339,38 +381,6 @@ export const MessageComposer: FC = () => {
 }
 ```
 
-Don't:
-
-```tsx
-// features/chat/ChatScreen/ChatScreen.tsx
-
-import { type FC, useState } from 'react'
-
-import { useChat } from '@/features/chat/useChat'
-
-import { MessageComposer } from './MessageComposer'
-import { MessageList } from './MessageList'
-
-/** The chat screen: the conversation so far, and a box to write the next message. */
-export const ChatScreen: FC = () => {
-	const { sendMessage } = useChat()
-	const [draft, setDraft] = useState('')
-
-	return (
-		<main>
-			<MessageList />
-			<MessageComposer draft={draft} onDraftChange={setDraft} onSend={() => sendMessage(draft)} />
-		</main>
-	)
-}
-```
-
-Problems with this version:
-
-- `ChatScreen` re-renders on every keystroke, and it draws nothing from `draft`.
-- `onSend` reads `draft`, so it's a new function on every keystroke. Anything it's passed to re-renders with it.
-- `ChatScreen` calls `useChat` only to hand `sendMessage` to its child.
-
 ### Contexts and Stores
 
 A context has no way to select part of its value. When the value changes, every component that reads the context re-renders, whichever field it uses, and whether or not its parents are memoized.
@@ -380,9 +390,81 @@ A context has no way to select part of its value. When the value changes, every 
 - **A value that changes many times a second doesn't go in a context.** Put it behind a subscription, where each component's snapshot picks what it draws (see [Values That Change on Their Own](#values-that-change-on-their-own)).
 - **Subscribe to a store with a selector that returns one primitive, or one object the store already holds.** Never subscribe to the store's whole state, and never build a new object in a selector.
 
+Don't:
+
+```tsx
+// ❌ Don't
+// features/cart/CartProvider.tsx (anti-pattern)
+
+import { type FC, type ReactNode, useMemo, useState } from 'react'
+
+import { CartContext } from './CartContext'
+
+/** What a parent passes to `CartProvider`. */
+export type CartProviderProps = {
+	/** The part of the app that can use the cart. */
+	readonly children: ReactNode
+}
+
+/** Holds the cart for the components inside it. */
+export const CartProvider: FC<CartProviderProps> = ({ children }) => {
+	const [productIds, setProductIds] = useState<readonly string[]>([])
+
+	// ❌ one value rebuilt on every change, so every reader renders
+	const value = useMemo(
+		() => ({
+			productIds,
+			addProduct: (productId: string) => {
+				setProductIds([...productIds, productId]) // ❌ reads the closure; use an updater
+			},
+			clear: () => {
+				setProductIds([]) // ❌ a new array even when the cart is empty
+			},
+		}),
+		[productIds],
+	)
+
+	return <CartContext value={value}>{children}</CartContext>
+}
+```
+
+```tsx
+// ❌ Don't
+// features/cart/AddToCartButton.tsx (anti-pattern)
+
+import type { FC } from 'react'
+
+import { useCart } from './useCart'
+
+/** What a parent passes to `AddToCartButton`. */
+export type AddToCartButtonProps = {
+	/** ID of the product the button adds. */
+	readonly productId: string
+}
+
+/** Adds one of a product to the cart. */
+export const AddToCartButton: FC<AddToCartButtonProps> = ({ productId }) => {
+	const { addProduct } = useCart() // ❌ renders whenever the cart changes
+
+	return (
+		<button type="button" onClick={() => addProduct(productId)}>
+			Add to cart
+		</button>
+	)
+}
+```
+
+Problems with this version:
+
+- `AddToCartButton` only calls `addProduct`, but it reads a context whose value is rebuilt whenever `productIds` changes. Adding one product re-renders every add button on the page.
+- Wrapping the button in `memo()` wouldn't help. A context change reaches a component through memoized parents.
+- `addProduct` reads `productIds` from the closure, so it has to be rebuilt after every change. An updater that takes the previous state never needs rebuilding (see [State Updates](#state-updates)).
+- `clear` sets a new empty array even when the cart is already empty, which re-renders every component that reads the context for no change.
+
 Do:
 
 ```ts
+// ✅ Do
 // features/cart/CartActionsContext.ts
 
 import { createContext } from 'react'
@@ -400,6 +482,7 @@ export const CartActionsContext = createContext<CartActions | null>(null)
 ```
 
 ```tsx
+// ✅ Do
 // features/cart/CartProvider.tsx
 
 import { type FC, type ReactNode, useMemo, useState } from 'react'
@@ -443,6 +526,7 @@ export const CartProvider: FC<CartProviderProps> = ({ children }) => {
 ```
 
 ```tsx
+// ✅ Do
 // features/cart/AddToCartButton.tsx
 
 import type { FC } from 'react'
@@ -469,74 +553,6 @@ export const AddToCartButton: FC<AddToCartButtonProps> = ({ productId }) => {
 
 `CartProductIdsContext`, `useCartActions` and `useCartProductIds` follow the shape of `RecorderContext` and `useRecorder` in [State Placement](react-state-and-hooks.md#state-placement).
 
-Don't:
-
-```tsx
-// features/cart/CartProvider.tsx
-
-import { type FC, type ReactNode, useMemo, useState } from 'react'
-
-import { CartContext } from './CartContext'
-
-/** What a parent passes to `CartProvider`. */
-export type CartProviderProps = {
-	/** The part of the app that can use the cart. */
-	readonly children: ReactNode
-}
-
-/** Holds the cart for the components inside it. */
-export const CartProvider: FC<CartProviderProps> = ({ children }) => {
-	const [productIds, setProductIds] = useState<readonly string[]>([])
-
-	const value = useMemo(
-		() => ({
-			productIds,
-			addProduct: (productId: string) => {
-				setProductIds([...productIds, productId])
-			},
-			clear: () => {
-				setProductIds([])
-			},
-		}),
-		[productIds],
-	)
-
-	return <CartContext value={value}>{children}</CartContext>
-}
-```
-
-```tsx
-// features/cart/AddToCartButton.tsx
-
-import type { FC } from 'react'
-
-import { useCart } from './useCart'
-
-/** What a parent passes to `AddToCartButton`. */
-export type AddToCartButtonProps = {
-	/** ID of the product the button adds. */
-	readonly productId: string
-}
-
-/** Adds one of a product to the cart. */
-export const AddToCartButton: FC<AddToCartButtonProps> = ({ productId }) => {
-	const { addProduct } = useCart()
-
-	return (
-		<button type="button" onClick={() => addProduct(productId)}>
-			Add to cart
-		</button>
-	)
-}
-```
-
-Problems with this version:
-
-- `AddToCartButton` only calls `addProduct`, but it reads a context whose value is rebuilt whenever `productIds` changes. Adding one product re-renders every add button on the page.
-- Wrapping the button in `memo()` wouldn't help. A context change reaches a component through memoized parents.
-- `addProduct` reads `productIds` from the closure, so it has to be rebuilt after every change. An updater that takes the previous state never needs rebuilding (see [State Updates](#state-updates)).
-- `clear` sets a new empty array even when the cart is already empty, which re-renders every component that reads the context for no change.
-
 ### List Rows
 
 - **A row is its own component, wrapped in `memo()`, with or without the React Compiler.** The compiler caches a whole `items.map(...)` as one value. When anything the callback reads changes, every element in the list is rebuilt, and every row gets a new props object. Only `memo()` then compares each row's props and skips the rows where nothing changed.
@@ -548,9 +564,60 @@ Problems with this version:
 
 Write a memoized component as an arrow function passed to `memo()`, typed with `FC` like any other component. `memo()` hides the arrow function's name from React's developer tools and from error stacks, so set `displayName` on the line after.
 
+Don't:
+
+```tsx
+// ❌ Don't
+// features/tasks/TaskList/TaskList.tsx (anti-pattern)
+
+import { type FC, useState } from 'react'
+
+import type { Task } from '@/features/tasks/Task'
+
+import { TaskRow } from './TaskRow'
+import { useTaskList } from './useTaskList'
+
+/** What a parent passes to `TaskList`. */
+export type TaskListProps = {
+	/** The tasks to start with. Later changes to this value are ignored. */
+	readonly initialTasks: readonly Task[]
+}
+
+/** Shows the user's tasks. The user can check tasks off and select one of them. */
+export const TaskList: FC<TaskListProps> = ({ initialTasks }) => {
+	const { tasks, remainingCount, toggleTask } = useTaskList(initialTasks)
+	const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
+
+	return (
+		<section>
+			<p>{remainingCount} left</p>
+			<ul>
+				{tasks.map((task, index) => (
+					<TaskRow
+						key={index} // ❌ an index key gives rows each other's props after an insert
+						task={task}
+						selectedTaskId={selectedTaskId} // ❌ every row renders on each selection; pass `isSelected`
+						// ❌ new functions for every row on every render, so `memo()` never skips one
+						onSelect={() => setSelectedTaskId(task.id)}
+						onToggle={() => toggleTask(task.id)}
+					/>
+				))}
+			</ul>
+		</section>
+	)
+}
+```
+
+Problems with this version:
+
+- Every row receives `selectedTaskId`, so selecting a task re-renders every row. Only two of them look different afterwards.
+- `onSelect` and `onToggle` are new functions for every row on every render, so `memo()` on `TaskRow` can never skip a row.
+- The key is the index. Adding a task at the top gives every row the props of the row above it, and any state inside a row stays with its position instead of its task.
+
 Do:
 
 ```tsx
+// ✅ Do
 // features/tasks/TaskList/TaskList.tsx
 
 import { type FC, useState } from 'react'
@@ -591,6 +658,7 @@ export const TaskList: FC<TaskListProps> = ({ initialTasks }) => {
 ```
 
 ```tsx
+// ✅ Do
 // features/tasks/TaskList/TaskRow.tsx
 
 import { type FC, memo } from 'react'
@@ -638,54 +706,6 @@ TaskRow.displayName = 'TaskRow'
 
 `useTaskList` is the hook in [State Updates](#state-updates), and `DueBadge` is the component in [Values That Change on Their Own](#values-that-change-on-their-own).
 
-Don't:
-
-```tsx
-// features/tasks/TaskList/TaskList.tsx
-
-import { type FC, useState } from 'react'
-
-import type { Task } from '@/features/tasks/Task'
-
-import { TaskRow } from './TaskRow'
-import { useTaskList } from './useTaskList'
-
-/** What a parent passes to `TaskList`. */
-export type TaskListProps = {
-	/** The tasks to start with. Later changes to this value are ignored. */
-	readonly initialTasks: readonly Task[]
-}
-
-/** Shows the user's tasks. The user can check tasks off and select one of them. */
-export const TaskList: FC<TaskListProps> = ({ initialTasks }) => {
-	const { tasks, remainingCount, toggleTask } = useTaskList(initialTasks)
-	const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
-
-	return (
-		<section>
-			<p>{remainingCount} left</p>
-			<ul>
-				{tasks.map((task, index) => (
-					<TaskRow
-						key={index}
-						task={task}
-						selectedTaskId={selectedTaskId}
-						onSelect={() => setSelectedTaskId(task.id)}
-						onToggle={() => toggleTask(task.id)}
-					/>
-				))}
-			</ul>
-		</section>
-	)
-}
-```
-
-Problems with this version:
-
-- Every row receives `selectedTaskId`, so selecting a task re-renders every row. Only two of them look different afterwards.
-- `onSelect` and `onToggle` are new functions for every row on every render, so `memo()` on `TaskRow` can never skip a row.
-- The key is the index. Adding a task at the top gives every row the props of the row above it, and any state inside a row stays with its position instead of its task.
-
 ### State Updates
 
 - **Compute what can be computed while rendering.** Never set state in an effect to mirror props or other state. Every effect that sets state adds a whole extra render, and a chain of them adds one for each link.
@@ -695,9 +715,67 @@ Problems with this version:
 - **One user action is one render.** React batches the updates made in one task. Updates on either side of an `await` are in different tasks, and each one renders. Collect the results and set state once, unless showing them as they arrive is the point. Keep values that always change together in one state value.
 - **Check before dispatching from a frequent source.** A component re-runs on every `useReducer` dispatch, even when the reducer returns the state it was given.
 
+Don't:
+
+```ts
+// ❌ Don't
+// features/tasks/TaskList/useTaskList.ts (anti-pattern)
+
+import { useCallback, useEffect, useState } from 'react'
+
+import type { Task } from '@/features/tasks/Task'
+
+/** What `useTaskList` returns. */
+export type UseTaskListResult = {
+	/** The tasks, in the order they're shown. */
+	readonly tasks: readonly Task[]
+	/** How many tasks aren't done yet. */
+	readonly remainingCount: number
+	/** Checks or unchecks one task. */
+	readonly toggleTask: (taskId: string) => void
+}
+
+/**
+ * Holds a list of tasks and lets the user check them off.
+ *
+ * @param initialTasks - The tasks to start with. Later changes to this value are ignored.
+ */
+export const useTaskList = (initialTasks: readonly Task[]): UseTaskListResult => {
+	const [tasks, setTasks] = useState(initialTasks)
+	const [remainingCount, setRemainingCount] = useState(0) // ❌ derived; compute it while rendering
+
+	// ❌ state set from an effect: two renders per change, the first one stale
+	useEffect(() => {
+		setRemainingCount(tasks.filter((task) => !task.isDone).length)
+	}, [tasks])
+
+	const toggleTask = useCallback(
+		(taskId: string) => {
+			setTasks(
+				// ❌ reads `tasks` from the closure, and copies every task
+				tasks.map((task) => ({
+					...task,
+					isDone: task.id === taskId ? !task.isDone : task.isDone,
+				})),
+			)
+		},
+		[tasks], // ❌ a new `toggleTask` after every change
+	)
+
+	return { tasks, remainingCount, toggleTask }
+}
+```
+
+Problems with this version:
+
+- `remainingCount` is set from an effect, so every change to `tasks` renders twice, and the first of the two shows the old count.
+- `toggleTask` reads `tasks` from the closure, so it's a new function after every change. Every row it's passed to re-renders, whichever task was checked.
+- The update makes a new object for every task, so every row's `task` prop changes when one task does.
+
 Do:
 
 ```ts
+// ✅ Do
 // features/tasks/TaskList/useTaskList.ts
 
 import { useCallback, useState } from 'react'
@@ -736,60 +814,6 @@ export const useTaskList = (initialTasks: readonly Task[]): UseTaskListResult =>
 
 `toggleTask` is passed to memoized rows, so it's wrapped in `useCallback`. With the React Compiler the wrapper can be left out.
 
-Don't:
-
-```ts
-// features/tasks/TaskList/useTaskList.ts
-
-import { useCallback, useEffect, useState } from 'react'
-
-import type { Task } from '@/features/tasks/Task'
-
-/** What `useTaskList` returns. */
-export type UseTaskListResult = {
-	/** The tasks, in the order they're shown. */
-	readonly tasks: readonly Task[]
-	/** How many tasks aren't done yet. */
-	readonly remainingCount: number
-	/** Checks or unchecks one task. */
-	readonly toggleTask: (taskId: string) => void
-}
-
-/**
- * Holds a list of tasks and lets the user check them off.
- *
- * @param initialTasks - The tasks to start with. Later changes to this value are ignored.
- */
-export const useTaskList = (initialTasks: readonly Task[]): UseTaskListResult => {
-	const [tasks, setTasks] = useState(initialTasks)
-	const [remainingCount, setRemainingCount] = useState(0)
-
-	useEffect(() => {
-		setRemainingCount(tasks.filter((task) => !task.isDone).length)
-	}, [tasks])
-
-	const toggleTask = useCallback(
-		(taskId: string) => {
-			setTasks(
-				tasks.map((task) => ({
-					...task,
-					isDone: task.id === taskId ? !task.isDone : task.isDone,
-				})),
-			)
-		},
-		[tasks],
-	)
-
-	return { tasks, remainingCount, toggleTask }
-}
-```
-
-Problems with this version:
-
-- `remainingCount` is set from an effect, so every change to `tasks` renders twice, and the first of the two shows the old count.
-- `toggleTask` reads `tasks` from the closure, so it's a new function after every change. Every row it's passed to re-renders, whichever task was checked.
-- The update makes a new object for every task, so every row's `task` prop changes when one task does.
-
 ### Tree Shape
 
 React keeps a component's state only while the same component type sits at the same place in the tree with the same key. Anything else is a remount.
@@ -799,17 +823,10 @@ React keeps a component's state only while the same component type sits at the s
 - **Put `<Suspense>` around only what waits.** Everything inside a boundary is hidden while its fallback shows, and its layout effects are torn down. On first load, a component inside the boundary is rendered, thrown away and rendered again once the data arrives.
 - **Wrap an update that can suspend in a transition** (see [Stable Promises](react-state-and-hooks.md#stable-promises)). React then keeps the current content on screen and skips the fallback.
 
-Do:
-
-```tsx
-<section className={isCompact ? 'compact' : undefined}>
-	<TaskList initialTasks={tasks} />
-</section>
-```
-
 Don't:
 
 ```tsx
+// ❌ Don't: a wrapper in only one branch, so `TaskList` remounts on every flip
 {isCompact ? (
 	<TaskList initialTasks={tasks} />
 ) : (
@@ -822,6 +839,15 @@ Don't:
 Problems with this version:
 
 - In one branch `TaskList` sits directly in that place in the tree. In the other a `section` sits there, with `TaskList` inside it. Each time `isCompact` flips, React unmounts the list and mounts a new one, and every checked task and the selection are lost.
+
+Do:
+
+```tsx
+// ✅ Do
+<section className={isCompact ? 'compact' : undefined}>
+	<TaskList initialTasks={tasks} />
+</section>
+```
 
 ### What the Compiler Doesn't Do
 

@@ -42,9 +42,42 @@ Exceptions:
 
 Exclude generated and tool-dictated files from the matching lint rules in the lint config, so the exceptions are explicit in one place rather than scattered as disable comments.
 
+Don't:
+
+```ts
+// ❌ Don't
+// shared/formatTrackLength.ts (anti-pattern)
+
+/** Pads a number to two digits with a leading zero. */
+// ❌ a second export; a helper other files need gets its own file
+export const padTwoDigits = (value: number): string => {
+	return String(value).padStart(2, '0')
+}
+
+/**
+ * Formats a track's length as minutes and seconds, like `3:07`.
+ *
+ * @param totalSeconds - Length in whole seconds. Must not be negative.
+ */
+const formatTrackLength = (totalSeconds: number): string => {
+	const minutes = Math.floor(totalSeconds / 60)
+	const seconds = totalSeconds % 60
+
+	return `${minutes}:${padTwoDigits(seconds)}`
+}
+
+export default formatTrackLength // ❌ default export; use a named export
+```
+
+Problems with this version:
+
+- Exports a helper alongside the function. If other files need `padTwoDigits`, it belongs in its own file.
+- Uses a default export, so every importing file can give the function a different name, and renaming it doesn't update them.
+
 Do:
 
 ```ts
+// ✅ Do
 // shared/formatTrackLength.ts
 
 const padTwoDigits = (value: number): string => {
@@ -64,36 +97,6 @@ export const formatTrackLength = (totalSeconds: number): string => {
 }
 ```
 
-Don't:
-
-```ts
-// shared/formatTrackLength.ts
-
-/** Pads a number to two digits with a leading zero. */
-export const padTwoDigits = (value: number): string => {
-	return String(value).padStart(2, '0')
-}
-
-/**
- * Formats a track's length as minutes and seconds, like `3:07`.
- *
- * @param totalSeconds - Length in whole seconds. Must not be negative.
- */
-const formatTrackLength = (totalSeconds: number): string => {
-	const minutes = Math.floor(totalSeconds / 60)
-	const seconds = totalSeconds % 60
-
-	return `${minutes}:${padTwoDigits(seconds)}`
-}
-
-export default formatTrackLength
-```
-
-Problems with this version:
-
-- Exports a helper alongside the function. If other files need `padTwoDigits`, it belongs in its own file.
-- Uses a default export, so every importing file can give the function a different name, and renaming it doesn't update them.
-
 ### Imports
 
 - Group imports in this order, with a blank line between groups: packages, then `@/` project imports, then relative imports from the same folder.
@@ -103,9 +106,30 @@ Problems with this version:
 - Import types with `import type`, or mark them inline with `type` when mixed with values.
 - Don't create import cycles, type-only imports included. `import type` is erased at runtime, so lint rules such as `import/no-cycle` skip it, but the two files are still tied together: neither can change without the other. A common cycle is a context file that imports its value type from the hook that imports the context. The context owns its value type and the hook imports it. When two files need one type, give it its own file, so neither imports the other for it. Check for cycles with a script that follows type imports too.
 
+Don't:
+
+```ts
+// ❌ Don't
+// features/lists/exportList.ts (anti-pattern)
+
+// ❌ packages, project and relative imports aren't grouped
+import { toCsvRow } from '@/features/lists/toCsvRow' // ❌ same folder: use './toCsvRow'
+import { PathLike, writeFileSync } from 'node:fs' // ❌ `PathLike` is a type: import it with `type`
+import { formatDate } from '../../shared/formatDate' // ❌ outside the folder: use '@/shared/formatDate'
+import type { ListItem } from '@/api/generated/ListItem.ts' // ❌ no file extension
+```
+
+Problems with this version:
+
+- Packages, project imports, and relative imports are mixed together with no grouping.
+- A file in the same folder is imported with `@/`, while a file outside the folder is reached with `../`.
+- An import includes the file extension.
+- `PathLike` is a type, but it's imported as a value, which fails when `verbatimModuleSyntax` is enabled.
+
 Do:
 
 ```ts
+// ✅ Do
 // features/lists/exportList.ts
 
 import { type PathLike, writeFileSync } from 'node:fs'
@@ -115,24 +139,6 @@ import { formatDate } from '@/shared/formatDate'
 
 import { toCsvRow } from './toCsvRow'
 ```
-
-Don't:
-
-```ts
-// features/lists/exportList.ts
-
-import { toCsvRow } from '@/features/lists/toCsvRow'
-import { PathLike, writeFileSync } from 'node:fs'
-import { formatDate } from '../../shared/formatDate'
-import type { ListItem } from '@/api/generated/ListItem.ts'
-```
-
-Problems with this version:
-
-- Packages, project imports, and relative imports are mixed together with no grouping.
-- A file in the same folder is imported with `@/`, while a file outside the folder is reached with `../`.
-- An import includes the file extension.
-- `PathLike` is a type, but it's imported as a value, which fails when `verbatimModuleSyntax` is enabled.
 
 ### File Names
 

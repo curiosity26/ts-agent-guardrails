@@ -3,7 +3,7 @@ name: ts-guardrails
 description: Rules, references, and a verification script for writing, fixing, reviewing, and testing code, with layers for any project (testing practices), TypeScript, and React. Covers responding to tsc and ESLint errors without casts, any, non-null assertions, or suppression comments; type guards and data boundaries; discriminated unions and exhaustive switches; TSDoc docblocks; module and import rules; behavior-driven tests driven by user interactions; and React components, state, hooks, and rendering. Use whenever you edit .ts, .tsx, .mts, or .cts files, when a type-check, lint, or test run fails, when writing or changing tests in any language, or when reviewing such changes.
 compatibility: scripts/check.sh needs bash, git, and Node.js 18+. The type-check step needs TypeScript. The lint step is optional and runs whatever linter the project already has.
 metadata:
-  version: "0.6.0"
+  version: "0.6.2"
 ---
 
 # TypeScript guardrails
@@ -84,6 +84,8 @@ Load these when the situation calls for them:
 | [references/react-testing.md](references/react-testing.md) | Testing React components |
 | [references/react-lint.md](references/react-lint.md) | The user asks about lint rules for React |
 | [references/react-native.md](references/react-native.md) | React Native projects |
+
+In the references, a code block that starts with `// ❌ Don't` shows a mistake, and its `❌` comments mark the lines that cause it. Never copy from one. The `// ✅ Do` block after it is the one to follow.
 
 ## Tooling
 
