@@ -24,7 +24,8 @@ FILES = {
     "type-safety.md": ("TypeScript: type safety", [
         "Let the Compiler Guide the Work", "Compiler Settings", "No `any`",
         "Type Guards and Narrowing", "Immutability", "Enums", "Discriminated Unions",
-        "Exhaustive Switch Statements", "Types over Interfaces", "Functions"]),
+        "Exhaustive Switch Statements", "Types over Interfaces",
+        "Giver, Receiver and Concept Types", "Functions"]),
     "data-boundaries.md": ("TypeScript: data boundaries", ["Data Boundaries"]),
     "documentation.md": ("TypeScript: documentation", ["Documentation"]),
     "modules.md": ("TypeScript: layout and modules", ["Suggested Layout", "Modules"]),

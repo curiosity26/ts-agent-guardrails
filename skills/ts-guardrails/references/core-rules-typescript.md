@@ -32,6 +32,14 @@ Read `references/diagnostics.md` when an error's cause isn't obvious, and `refer
 - Use `??` for defaults. Use `||` only for strings, when an empty string should get the default too.
 - Check lookup tables and guards against their type with `satisfies`, so adding a union member or a field is a compile error until they handle it.
 
+## Keep what a function gives apart from what a function needs
+
+- A type that says what a function or context **returns** (`Use<Domain>Result`, `<Thing>ContextValue`) belongs to that function. Never use it, or a piece of it (`UseX['y']`, `ReturnType<typeof useX>`, `Pick<UseX, ...>`), to type another function's parameter or a component's props.
+- Write a parameter or props type next to the code that needs it, even when it matches a return type today. Where the two meet, TypeScript checks that what is given satisfies what is needed, so a change on either side fails at that boundary and not deep inside the receiver. When it fails, fix what the caller passes before reworking the receiver.
+- A type that names a thing in the domain (`PressEvent`, `CACertificate`) is neither. Share it freely.
+
+Details are in `references/type-safety.md`.
+
 ## Document what the types can't say
 
 - Every exported function and type has a `/** */` docblock in TSDoc syntax.
@@ -47,6 +55,7 @@ Details are in `references/documentation.md`.
 - One exported function, component, or class per file, plus the types that belong to it. Named exports only. The file is named after its export.
 - Group imports: packages, then project-alias imports, then relative imports. Import siblings with `./`. Never import with `../`.
 - Use `import type` for types.
+- No import cycles, type-only imports included. A hook imports its context, never the reverse; the context owns its value type.
 
 Details are in `references/modules.md`.
 
