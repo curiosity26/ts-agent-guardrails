@@ -101,6 +101,7 @@ Problems with this version:
 - `@/` imports also have to follow the import direction of the project's layout (see [Suggested Layout](#suggested-layout)).
 - Leave off file extensions: `'./toCsvRow'`, not `'./toCsvRow.ts'`. The exception is a project that runs its TypeScript files directly through Node's type stripping, where relative imports need the `.ts` extension. Then use the extension everywhere.
 - Import types with `import type`, or mark them inline with `type` when mixed with values.
+- Don't create import cycles, type-only imports included. `import type` is erased at runtime, so lint rules such as `import/no-cycle` skip it, but the two files are still tied together: neither can change without the other. A common cycle is a context file that imports its value type from the hook that imports the context. The context owns its value type and the hook imports it. When two files need one type, give it its own file, so neither imports the other for it. Check for cycles with a script that follows type imports too.
 
 Do:
 

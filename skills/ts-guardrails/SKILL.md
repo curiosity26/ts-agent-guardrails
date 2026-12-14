@@ -3,7 +3,7 @@ name: ts-guardrails
 description: Rules, references, and a verification script for writing, fixing, reviewing, and testing code, with layers for any project (testing practices), TypeScript, and React. Covers responding to tsc and ESLint errors without casts, any, non-null assertions, or suppression comments; type guards and data boundaries; discriminated unions and exhaustive switches; TSDoc docblocks; module and import rules; behavior-driven tests driven by user interactions; and React components, state, hooks, and rendering. Use whenever you edit .ts, .tsx, .mts, or .cts files, when a type-check, lint, or test run fails, when writing or changing tests in any language, or when reviewing such changes.
 compatibility: scripts/check.sh needs bash, git, and Node.js 18+. The type-check step needs TypeScript. The lint step is optional and runs whatever linter the project already has.
 metadata:
-  version: "0.5.0"
+  version: "0.6.0"
 ---
 
 # TypeScript guardrails
@@ -72,10 +72,10 @@ Load these when the situation calls for them:
 |---|---|
 | [references/practices.md](references/practices.md) | Writing or changing tests in any language, deciding where code goes, or adding a rule to a project |
 | [references/diagnostics.md](references/diagnostics.md) | A `tsc` or ESLint error, or any urge to cast, add `any` or `!`, or suppress |
-| [references/type-safety.md](references/type-safety.md) | Compiler settings, narrowing, type guards, unions, `switch`, enums, immutability, function style |
+| [references/type-safety.md](references/type-safety.md) | Compiler settings, narrowing, type guards, unions, `switch`, enums, immutability, giver, receiver and concept types, function style |
 | [references/data-boundaries.md](references/data-boundaries.md) | Code that reads data from an API, storage, a native bridge, or any other system |
 | [references/documentation.md](references/documentation.md) | Adding or changing an exported function or type |
-| [references/modules.md](references/modules.md) | Creating, moving, or renaming files; imports and exports; project layout |
+| [references/modules.md](references/modules.md) | Creating, moving, or renaming files; imports and exports; import cycles; project layout |
 | [references/typescript-testing.md](references/typescript-testing.md) | Writing tests in TypeScript, faking the network |
 | [references/typescript-lint.md](references/typescript-lint.md) | The user asks about lint rules, or asks you to set up or change the lint config |
 | [references/react-components.md](references/react-components.md) | Writing or splitting React components; adding a prop to a shared component, or designing one |

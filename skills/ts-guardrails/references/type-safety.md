@@ -426,6 +426,68 @@ Use `type` for all type definitions. Types cover everything interfaces can do in
 
 The exception is a file whose format a tool dictates, such as a React Native codegen spec, which must use `interface` (see [Platform Notes: React Native](react-native.md#platform-notes-react-native)).
 
+## Giver, Receiver and Concept Types
+
+Three kinds of type sit at a boundary between two pieces of code, and they stay apart.
+
+- **Giver types** say what a function or context hands out: a hook's `Use<Domain>Result`, a context's `<Thing>ContextValue`. A giver type describes one producer.
+- **Receiver types** say what a function or component needs: its parameter type or its props. A receiver type describes one consumer.
+- **Concept types** name a thing in the domain, independent of any one function or component: `PressEvent`, `TriggerRect`, `CACertificate`. They ride along inside giver and receiver types, and any code may share them.
+
+A receiver says "I accept this", and a giver says "I return this". TypeScript compares the two where they meet and reports a mismatch there. When both sides name the same type, directly or through an alias, that comparison can never fail, and the two are coupled. A change to the giver then shows up as errors deep inside the receiver, with nothing at the boundary to say the contract moved, and the noise hides the real question. Keep the types separate and let the error appear at the call site. There the right fix is usually to change what the caller passes, not to rework the receiver.
+
+- Never use a giver type to type another function's parameter or a component's props. That covers a piece of it as much as the whole: `UseX['y']`, `ReturnType<typeof useX>`, `Pick<UseX, 'y'>`.
+- Declare a receiver's type next to the code that needs it, even when it matches a giver's type today. The two types have different jobs, and they may diverge. A giver may return more than a receiver wants to take.
+- When a receiver forwards a value to a child, compose the child's need with what the receiver adds, using an intersection. A dependency on the child's type is real, because the value passes through.
+- Share concept types freely. Keep a concept type in its own file when more than one function or component uses it.
+
+Do:
+
+```ts
+import type { PressEvent } from './PressEvent'
+
+// useDropdown.ts: the giver.
+export type UseDropdownResult = {
+  isOpen: boolean
+  triggerProps: {
+    onPress: (event?: PressEvent) => void
+    accessibilityState: { expanded: boolean }
+  }
+  // ...more than a trigger needs
+}
+
+// TriggerButton.tsx: the receiver says what it needs.
+export type TriggerButtonProps = {
+  triggerProps: {
+    onPress: (event?: PressEvent) => void
+    accessibilityState: { expanded: boolean }
+  }
+}
+```
+
+Don't:
+
+```ts
+import type { UseDropdownResult } from './useDropdown'
+
+export type TriggerButtonProps = {
+  triggerProps: UseDropdownResult['triggerProps']
+}
+```
+
+Problems with this version:
+
+- `TriggerButton` and `useDropdown` now share one type. Reshape `triggerProps` in the hook and the error appears inside `TriggerButton`, far from the call that passes it.
+- Nothing records what `TriggerButton` needs from the hook. Reading its props says only "whatever the hook returns".
+- The receiver can't take less than the giver returns, or a value from anywhere else, without changing the hook's type.
+
+Exceptions:
+
+- A hook and the context it reads share a domain, so the hook may alias the context's type: `type UseThingResult = ThingContextValue`. The context owns the type and the hook returns it.
+- A large configuration value that the receiver defines and callers build elsewhere, such as an array of table column definitions, is a concept type, because callers need a name for it.
+- Tests use the types the code already defines. A test that fakes a giver, or captures a real one, types it as the giver. A wrapper component a test writes takes the receiver's type for what it passes on, and has its own props type.
+- A type from another library that names a concept beats one rebuilt from a hook's return: `TFunction` from i18next, not `ReturnType<typeof useTranslation>['t']`.
+
 ## Functions
 
 Arrow functions are the default, for components and everything else. Arrow functions support generics, so generics alone aren't a reason to switch. In `.tsx` files, write the type parameter as `<T,>` so it isn't read as JSX (see [Generic Components](react-components.md#generic-components)).
