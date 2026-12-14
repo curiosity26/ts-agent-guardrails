@@ -21,24 +21,27 @@ To fake the network, there are two good options:
 Don't:
 
 ```ts
-// api/fetchListItems.test.ts
+// ❌ Don't
+// api/fetchListItems.test.ts (anti-pattern)
 
 import { describe, expect, it, vi } from 'vitest'
 
 import { fetchListItems } from './fetchListItems'
 import { isListItem } from './isListItem'
 
+// ❌ mocks a module the project owns, so the real guard never runs
 vi.mock('./isListItem', () => ({
 	isListItem: vi.fn(() => true),
 }))
 
 describe('fetchListItems', () => {
-	it('works', async () => {
+	it('works', async () => { // ❌ the name describes nothing
+		// ❌ replaces `fetch` by hand and never restores it
 		globalThis.fetch = vi.fn(() => Promise.resolve(new Response('[{}]')))
 
 		await fetchListItems('fruit')
 
-		expect(isListItem).toHaveBeenCalled()
+		expect(isListItem).toHaveBeenCalled() // ❌ checks a call, not the result
 	})
 })
 ```
@@ -53,6 +56,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // vitest.setup.ts
 
 import { vi } from 'vitest'
@@ -64,6 +68,7 @@ fetchMocker.enableMocks()
 ```
 
 ```ts
+// ✅ Do
 // api/fetchListItems.test.ts
 
 import { afterEach, describe, expect, it } from 'vitest'

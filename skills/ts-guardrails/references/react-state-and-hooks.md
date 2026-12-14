@@ -20,9 +20,10 @@ Never keep mutable state in module scope for UI. A `let` or a `Map` at the top o
 Don't:
 
 ```ts
-// features/recorder/recorderSession.ts
+// ❌ Don't
+// features/recorder/recorderSession.ts (anti-pattern)
 
-let isRecording = false
+let isRecording = false // ❌ module state React can't see; use a provider
 
 /** Starts a recording. */
 export const startRecording = (): void => {
@@ -49,6 +50,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/recorder/RecorderContext.ts
 
 import { createContext } from 'react'
@@ -68,6 +70,7 @@ export const RecorderContext = createContext<RecorderContextValue | null>(null)
 ```
 
 ```tsx
+// ✅ Do
 // features/recorder/RecorderProvider.tsx
 
 import { type FC, type ReactNode, useMemo, useState } from 'react'
@@ -102,6 +105,7 @@ export const RecorderProvider: FC<RecorderProviderProps> = ({ children }) => {
 ```
 
 ```ts
+// ✅ Do
 // features/recorder/useRecorder.ts
 
 import { use } from 'react'
@@ -150,7 +154,8 @@ Loading and error states:
 Don't:
 
 ```tsx
-// DataList.tsx
+// ❌ Don't
+// DataList.tsx (anti-pattern)
 
 import { type FC, useEffect, useState } from 'react'
 
@@ -168,12 +173,13 @@ export type DataListProps = {
  * Handles its own loading and error states.
  */
 export const DataList: FC<DataListProps> = ({ listId }) => {
-	const [items, setItems] = useState<any[]>([])
-	const [loading, setLoading] = useState(true)
+	const [items, setItems] = useState<any[]>([]) // ❌ `any`
+	const [loading, setLoading] = useState(true) // ❌ loading and errors by hand; use `use()` and `<Suspense>`
 	const [err, setErr] = useState<any>(null)
-	const [q, setQ] = useState('')
+	const [q, setQ] = useState('') // ❌ a name that hides what it holds
 	const [asc, setAsc] = useState(true)
 
+	// ❌ no cleanup: a slow response can overwrite a newer one
 	useEffect(() => {
 		setLoading(true)
 		fetchListItems(listId)
@@ -190,7 +196,7 @@ export const DataList: FC<DataListProps> = ({ listId }) => {
 	if (loading) return <p>Loading…</p>
 	if (err) return <p>Error: {err.message}</p>
 
-	// sorts state in place and recalculates on every render
+	// ❌ sorts state in place, and again on every keystroke
 	const sorted = items.sort((a, b) =>
 		asc ? a.label.localeCompare(b.label) : b.label.localeCompare(a.label),
 	)
@@ -231,6 +237,7 @@ Do:
 `ListItem` is the generated type from [Data Boundaries](data-boundaries.md#data-boundaries), and `fetchListItems` is the guarded fetch from the same section.
 
 ```ts
+// ✅ Do
 // features/lists/DataList/getListItems.ts
 
 import { fetchListItems } from '@/api/fetchListItems'
@@ -270,6 +277,7 @@ export const getListItems = (listId: string): Promise<readonly ListItem[]> => {
 ```
 
 ```ts
+// ✅ Do
 // features/lists/DataList/useDataList.ts
 
 import { use, useMemo, useState } from 'react'
@@ -327,6 +335,7 @@ export const useDataList = (listId: string): UseDataListResult => {
 ```
 
 ```tsx
+// ✅ Do
 // features/lists/DataList/DataListContent.tsx
 
 import type { FC } from 'react'
@@ -366,6 +375,7 @@ export const DataListContent: FC<DataListContentProps> = ({ listId }) => {
 ```
 
 ```tsx
+// ✅ Do
 // features/lists/DataList/DataList.tsx
 
 import { type FC, Suspense } from 'react'
@@ -401,6 +411,7 @@ export const DataList: FC<DataListProps> = ({ listId }) => {
 ```
 
 ```ts
+// ✅ Do
 // features/lists/DataList/index.ts
 
 export { DataList, type DataListProps } from './DataList'

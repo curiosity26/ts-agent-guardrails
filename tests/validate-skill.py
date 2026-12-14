@@ -9,6 +9,8 @@
 - metadata.version matches VERSION
 - scripts are executable
 - the reference files generated from guide/code-style-guide.md are up to date
+- the guide's examples: a section's last example is a Do, and every example
+  carries its mark inside the code fence (see check_examples)
 
 Exits 1 and lists the problems if any check fails. Needs only the standard library.
 """
@@ -126,6 +128,55 @@ def check_skill(folder):
             problem(script, "is not executable")
 
 
+DO_LABEL_RE = re.compile(r"^Do\b.*:$")
+DONT_LABEL_RE = re.compile(r"^Don't\b.*:$")
+PATH_LINE_RE = re.compile(r"^// [\w@./-]+\.(?:tsx?|mjs)\b")
+
+
+def check_examples(guide):
+    """Agents tend to copy the last code block they read, and often read a block
+    without the label above it. So in every section the Don't examples come
+    before the Do, and each example says inside its fence which one it is."""
+    section, mode, fence, labels = None, None, None, []
+
+    def end_section():
+        if labels and "dont" in labels and labels[-1] != "do":
+            problem(guide, f"section '{section}' ends on a Don't example; put the Do after it")
+
+    for number, line in enumerate(guide.read_text().split("\n"), 1):
+        if line.startswith("```"):
+            if fence is None:
+                fence = []
+                continue
+            body = [l for l in fence if l.strip()]
+            first = body[0] if body else ""
+            if mode == "dont":
+                if first != "// ❌ Don't" and not first.startswith("// ❌ Don't:"):
+                    problem(guide, f"line {number}: a Don't example must start with `// ❌ Don't`")
+                if len(body) > 1 and PATH_LINE_RE.match(body[1]) and not body[1].endswith(" (anti-pattern)"):
+                    problem(guide, f"line {number}: a Don't example's file path must end with ` (anti-pattern)`")
+            elif mode == "do":
+                if first != "// ✅ Do":
+                    problem(guide, f"line {number}: a Do example must start with `// ✅ Do`")
+                if any("❌" in l for l in fence):
+                    problem(guide, f"line {number}: a Do example has a ❌ mark")
+            if mode:
+                labels.append(mode)
+            fence = None
+            continue
+        if fence is not None:
+            fence.append(line)
+            continue
+        if line.startswith("#"):
+            end_section()
+            section, mode, labels = line.lstrip("# "), None, []
+        elif DONT_LABEL_RE.match(line.strip()):
+            mode = "dont"
+        elif DO_LABEL_RE.match(line.strip()):
+            mode = "do"
+    end_section()
+
+
 def main():
     folders = sorted(p for p in (ROOT / "skills").iterdir() if p.is_dir())
     if not folders:
@@ -134,6 +185,8 @@ def main():
         check_skill(folder)
     if not os.access(ROOT / "install.sh", os.X_OK):
         problems.append("install.sh: is not executable")
+
+    check_examples(ROOT / "guide" / "code-style-guide.md")
 
     split = subprocess.run([sys.executable, str(ROOT / "tools" / "split-guide.py"), "--check"],
                            capture_output=True, text=True)

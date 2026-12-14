@@ -18,21 +18,23 @@ These are the React tools and conventions for the practices in [Testing](practic
 Don't:
 
 ```tsx
-// features/lists/DataList/useDataList.test.tsx
+// ❌ Don't
+// features/lists/DataList/useDataList.test.tsx (anti-pattern)
 
 import { render, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { DataList } from './DataList'
 import { getListItems } from './getListItems'
-import { sortItems, useDataList } from './useDataList'
+import { sortItems, useDataList } from './useDataList' // ❌ `sortItems` is exported only for this test
 
+// ❌ mocks a module the project owns
 vi.mock('./getListItems', () => ({
 	getListItems: vi.fn(() => Promise.resolve([])),
 }))
 
 describe('sortItems', () => {
-	it('works', () => {
+	it('works', () => { // ❌ the name describes nothing
 		const items = [
 			{ id: '1', label: 'b', pinned: false },
 			{ id: '2', label: 'a', pinned: false },
@@ -42,11 +44,11 @@ describe('sortItems', () => {
 	})
 })
 
-describe('useDataList', () => {
+describe('useDataList', () => { // ❌ tests an internal of `DataList`
 	it('calls getListItems with the list id', () => {
 		renderHook(() => useDataList('fruit'))
 
-		expect(getListItems).toHaveBeenCalledWith('fruit')
+		expect(getListItems).toHaveBeenCalledWith('fruit') // ❌ checks a call, not what the user sees
 	})
 })
 
@@ -54,7 +56,7 @@ describe('DataList', () => {
 	it('matches the snapshot', () => {
 		const { container } = render(<DataList listId="fruit" />)
 
-		expect(container).toMatchSnapshot()
+		expect(container).toMatchSnapshot() // ❌ says nothing about what should be true
 	})
 })
 ```
@@ -71,6 +73,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 // features/lists/DataList/DataList.test.tsx
 
 import { render, screen } from '@testing-library/react'

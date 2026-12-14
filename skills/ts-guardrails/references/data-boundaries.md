@@ -15,20 +15,21 @@ A boundary is anywhere data enters the app from code TypeScript can't see: a ser
 Don't:
 
 ```ts
-// api/fetchListItems.ts
+// ❌ Don't
+// api/fetchListItems.ts (anti-pattern)
 
 /** One item in a list. Written by hand to match the server's `ListItem`. */
-export type ListItem = {
+export type ListItem = { // ❌ a hand-written copy of a type the server owns
 	id: string
 	label: string
 }
 
 /** Loads the items of one list from the server. */
 export const fetchListItems = async (listId: string): Promise<ListItem[]> => {
-	const response = await fetch(`/api/lists/${listId}/items`)
+	const response = await fetch(`/api/lists/${listId}/items`) // ❌ never checks `response.ok`
 	const data = await response.json()
 
-	return data as ListItem[]
+	return data as ListItem[] // ❌ `as` claims a shape nothing checked
 }
 ```
 
@@ -41,6 +42,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // api/generated/ListItem.ts
 
 // Generated from the server's OpenAPI schema. Do not edit.
@@ -53,6 +55,7 @@ export type ListItem = {
 ```
 
 ```ts
+// ✅ Do
 // api/FieldTypes.ts
 
 /** The name `typeof` returns for a field's type. Only strings, numbers and booleans are supported. */
@@ -76,6 +79,7 @@ export type FieldTypes<T> = {
 ```
 
 ```ts
+// ✅ Do
 // api/isListItem.ts
 
 import type { FieldTypes } from './FieldTypes'
@@ -107,6 +111,7 @@ export const isListItem = (value: unknown): value is ListItem => {
 If the server adds a `createdAt: string` field and the types are regenerated, `listItemFields` fails to compile with `Property 'createdAt' is missing`, until the guard checks it too.
 
 ```ts
+// ✅ Do
 // api/fetchListItems.ts
 
 import type { ListItem } from './generated/ListItem'

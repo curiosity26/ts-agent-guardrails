@@ -37,7 +37,8 @@ A remount costs more than any re-render. The component's state is lost, all its 
 Don't:
 
 ```tsx
-// features/layout/SplitHandle.tsx
+// ❌ Don't
+// features/layout/SplitHandle.tsx (anti-pattern)
 
 import { type FC, type PointerEvent, useState } from 'react'
 
@@ -49,8 +50,8 @@ export type SplitHandleProps = {
 
 /** A bar the user drags sideways to resize the panel next to it. */
 export const SplitHandle: FC<SplitHandleProps> = ({ onResize }) => {
-	const [startX, setStartX] = useState<number | null>(null)
-	const [currentX, setCurrentX] = useState(0)
+	const [startX, setStartX] = useState<number | null>(null) // ❌ never drawn; use a ref
+	const [currentX, setCurrentX] = useState(0) // ❌ renders on every pointer move
 
 	const startDrag = (event: PointerEvent<HTMLDivElement>) => {
 		setStartX(event.clientX)
@@ -87,6 +88,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 // features/layout/SplitHandle.tsx
 
 import { type FC, type PointerEvent, useRef } from 'react'
@@ -134,7 +136,8 @@ The file that owns a subscription keeps a set of listeners in module scope, and 
 Don't:
 
 ```ts
-// hooks/useNow.ts
+// ❌ Don't
+// hooks/useNow.ts (anti-pattern)
 
 import { useEffect, useState } from 'react'
 
@@ -143,7 +146,7 @@ export const useNow = (): string => {
 	const [now, setNow] = useState(() => new Date().toISOString())
 
 	useEffect(() => {
-		const timer = setInterval(() => {
+		const timer = setInterval(() => { // ❌ a timer and a render for every caller
 			setNow(new Date().toISOString())
 		}, 1000)
 
@@ -157,7 +160,8 @@ export const useNow = (): string => {
 ```
 
 ```tsx
-// features/tasks/TaskList/TaskList.tsx
+// ❌ Don't
+// features/tasks/TaskList/TaskList.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
@@ -174,7 +178,7 @@ export type TaskListProps = {
 
 /** Shows the user's tasks, and marks the overdue ones. */
 export const TaskList: FC<TaskListProps> = ({ tasks }) => {
-	const now = useNow()
+	const now = useNow() // ❌ draws nothing from it, and renders every row every second
 
 	return (
 		<ul>
@@ -195,6 +199,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/subscribeToClock.ts
 
 const listeners = new Set<() => void>()
@@ -230,6 +235,7 @@ export const subscribeToClock = (onTick: () => void): (() => void) => {
 ```
 
 ```ts
+// ✅ Do
 // hooks/useIsPast.ts
 
 import { useSyncExternalStore } from 'react'
@@ -253,6 +259,7 @@ export const useIsPast = (isoTime: string): boolean => {
 ```
 
 ```tsx
+// ✅ Do
 // features/tasks/TaskList/DueBadge.tsx
 
 import type { FC } from 'react'
@@ -290,7 +297,8 @@ A clock that shows hours and minutes uses the same subscription, with a snapshot
 Don't:
 
 ```tsx
-// features/chat/ChatScreen/ChatScreen.tsx
+// ❌ Don't
+// features/chat/ChatScreen/ChatScreen.tsx (anti-pattern)
 
 import { type FC, useState } from 'react'
 
@@ -301,8 +309,8 @@ import { MessageList } from './MessageList'
 
 /** The chat screen: the conversation so far, and a box to write the next message. */
 export const ChatScreen: FC = () => {
-	const { sendMessage } = useChat()
-	const [draft, setDraft] = useState('')
+	const { sendMessage } = useChat() // ❌ called only to pass down
+	const [draft, setDraft] = useState('') // ❌ never drawn here; renders the screen on every keystroke
 
 	return (
 		<main>
@@ -322,6 +330,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 // features/chat/ChatScreen/ChatScreen.tsx
 
 import type { FC } from 'react'
@@ -341,6 +350,7 @@ export const ChatScreen: FC = () => {
 ```
 
 ```tsx
+// ✅ Do
 // features/chat/ChatScreen/MessageComposer.tsx
 
 import { type FC, type FormEvent, useState } from 'react'
@@ -383,7 +393,8 @@ A context has no way to select part of its value. When the value changes, every 
 Don't:
 
 ```tsx
-// features/cart/CartProvider.tsx
+// ❌ Don't
+// features/cart/CartProvider.tsx (anti-pattern)
 
 import { type FC, type ReactNode, useMemo, useState } from 'react'
 
@@ -399,14 +410,15 @@ export type CartProviderProps = {
 export const CartProvider: FC<CartProviderProps> = ({ children }) => {
 	const [productIds, setProductIds] = useState<readonly string[]>([])
 
+	// ❌ one value rebuilt on every change, so every reader renders
 	const value = useMemo(
 		() => ({
 			productIds,
 			addProduct: (productId: string) => {
-				setProductIds([...productIds, productId])
+				setProductIds([...productIds, productId]) // ❌ reads the closure; use an updater
 			},
 			clear: () => {
-				setProductIds([])
+				setProductIds([]) // ❌ a new array even when the cart is empty
 			},
 		}),
 		[productIds],
@@ -417,7 +429,8 @@ export const CartProvider: FC<CartProviderProps> = ({ children }) => {
 ```
 
 ```tsx
-// features/cart/AddToCartButton.tsx
+// ❌ Don't
+// features/cart/AddToCartButton.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
@@ -431,7 +444,7 @@ export type AddToCartButtonProps = {
 
 /** Adds one of a product to the cart. */
 export const AddToCartButton: FC<AddToCartButtonProps> = ({ productId }) => {
-	const { addProduct } = useCart()
+	const { addProduct } = useCart() // ❌ renders whenever the cart changes
 
 	return (
 		<button type="button" onClick={() => addProduct(productId)}>
@@ -451,6 +464,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/cart/CartActionsContext.ts
 
 import { createContext } from 'react'
@@ -468,6 +482,7 @@ export const CartActionsContext = createContext<CartActions | null>(null)
 ```
 
 ```tsx
+// ✅ Do
 // features/cart/CartProvider.tsx
 
 import { type FC, type ReactNode, useMemo, useState } from 'react'
@@ -511,6 +526,7 @@ export const CartProvider: FC<CartProviderProps> = ({ children }) => {
 ```
 
 ```tsx
+// ✅ Do
 // features/cart/AddToCartButton.tsx
 
 import type { FC } from 'react'
@@ -551,7 +567,8 @@ Write a memoized component as an arrow function passed to `memo()`, typed with `
 Don't:
 
 ```tsx
-// features/tasks/TaskList/TaskList.tsx
+// ❌ Don't
+// features/tasks/TaskList/TaskList.tsx (anti-pattern)
 
 import { type FC, useState } from 'react'
 
@@ -577,9 +594,10 @@ export const TaskList: FC<TaskListProps> = ({ initialTasks }) => {
 			<ul>
 				{tasks.map((task, index) => (
 					<TaskRow
-						key={index}
+						key={index} // ❌ an index key gives rows each other's props after an insert
 						task={task}
-						selectedTaskId={selectedTaskId}
+						selectedTaskId={selectedTaskId} // ❌ every row renders on each selection; pass `isSelected`
+						// ❌ new functions for every row on every render, so `memo()` never skips one
 						onSelect={() => setSelectedTaskId(task.id)}
 						onToggle={() => toggleTask(task.id)}
 					/>
@@ -599,6 +617,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 // features/tasks/TaskList/TaskList.tsx
 
 import { type FC, useState } from 'react'
@@ -639,6 +658,7 @@ export const TaskList: FC<TaskListProps> = ({ initialTasks }) => {
 ```
 
 ```tsx
+// ✅ Do
 // features/tasks/TaskList/TaskRow.tsx
 
 import { type FC, memo } from 'react'
@@ -698,7 +718,8 @@ TaskRow.displayName = 'TaskRow'
 Don't:
 
 ```ts
-// features/tasks/TaskList/useTaskList.ts
+// ❌ Don't
+// features/tasks/TaskList/useTaskList.ts (anti-pattern)
 
 import { useCallback, useEffect, useState } from 'react'
 
@@ -721,8 +742,9 @@ export type UseTaskListResult = {
  */
 export const useTaskList = (initialTasks: readonly Task[]): UseTaskListResult => {
 	const [tasks, setTasks] = useState(initialTasks)
-	const [remainingCount, setRemainingCount] = useState(0)
+	const [remainingCount, setRemainingCount] = useState(0) // ❌ derived; compute it while rendering
 
+	// ❌ state set from an effect: two renders per change, the first one stale
 	useEffect(() => {
 		setRemainingCount(tasks.filter((task) => !task.isDone).length)
 	}, [tasks])
@@ -730,13 +752,14 @@ export const useTaskList = (initialTasks: readonly Task[]): UseTaskListResult =>
 	const toggleTask = useCallback(
 		(taskId: string) => {
 			setTasks(
+				// ❌ reads `tasks` from the closure, and copies every task
 				tasks.map((task) => ({
 					...task,
 					isDone: task.id === taskId ? !task.isDone : task.isDone,
 				})),
 			)
 		},
-		[tasks],
+		[tasks], // ❌ a new `toggleTask` after every change
 	)
 
 	return { tasks, remainingCount, toggleTask }
@@ -752,6 +775,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/tasks/TaskList/useTaskList.ts
 
 import { useCallback, useState } from 'react'
@@ -802,6 +826,7 @@ React keeps a component's state only while the same component type sits at the s
 Don't:
 
 ```tsx
+// ❌ Don't: a wrapper in only one branch, so `TaskList` remounts on every flip
 {isCompact ? (
 	<TaskList initialTasks={tasks} />
 ) : (
@@ -818,6 +843,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 <section className={isCompact ? 'compact' : undefined}>
 	<TaskList initialTasks={tasks} />
 </section>

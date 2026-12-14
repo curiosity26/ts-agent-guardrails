@@ -43,10 +43,12 @@ Write docblocks as `/** ... */` comments in [TSDoc](https://tsdoc.org) syntax, d
 Don't:
 
 ```ts
-// features/playlists/moveTrack.ts
+// ❌ Don't
+// features/playlists/moveTrack.ts (anti-pattern)
 
 import type { Playlist } from './Playlist'
 
+// ❌ restates the names, repeats the types, and leaves out the `RangeError`
 /**
  * Move track.
  *
@@ -69,6 +71,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/playlists/Playlist.ts
 
 import type { Track } from './Track'
@@ -94,6 +97,7 @@ export type Playlist = {
 ```
 
 ```ts
+// ✅ Do
 // features/playlists/moveTrack.ts
 
 import type { Playlist } from './Playlist'

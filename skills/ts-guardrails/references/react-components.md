@@ -37,7 +37,8 @@ Don't:
   - index.ts
 
 ```tsx
-// MyComponent/MyChildComponent.tsx
+// ❌ Don't
+// MyComponent/MyChildComponent.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
@@ -54,7 +55,8 @@ export const MyChildComponent: FC<MyChildComponentProps> = ({ name }) => {
 ```
 
 ```tsx
-// MyComponent/MyBadComponent.tsx
+// ❌ Don't
+// MyComponent/MyBadComponent.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
@@ -67,14 +69,17 @@ export type MyBadComponentProps = {
 }
 
 /** Shows a name. */
+// ❌ named `MyBadComponent`, but its folder is `MyComponent`
 export const MyBadComponent: FC<MyBadComponentProps> = ({ name }) => {
 	return <MyChildComponent name={name} />
 }
 ```
 
 ```ts
-// MyComponent/index.ts
+// ❌ Don't
+// MyComponent/index.ts (anti-pattern)
 
+// ❌ the folder's entry doesn't match the folder's name
 export { MyBadComponent, type MyBadComponentProps } from './MyBadComponent'
 ```
 
@@ -90,6 +95,7 @@ Do:
   - index.ts
 
 ```tsx
+// ✅ Do
 // MyComponent/MyChildComponent.tsx
 
 import type { FC } from 'react'
@@ -107,6 +113,7 @@ export const MyChildComponent: FC<MyChildComponentProps> = ({ name }) => {
 ```
 
 ```tsx
+// ✅ Do
 // MyComponent/MyComponent.tsx
 
 import type { FC } from 'react'
@@ -126,6 +133,7 @@ export const MyComponent: FC<MyComponentProps> = ({ name }) => {
 ```
 
 ```ts
+// ✅ Do
 // MyComponent/index.ts
 
 export { MyComponent, type MyComponentProps } from './MyComponent'
@@ -142,7 +150,8 @@ Every prop is marked `readonly`. Props are inputs owned by the parent, and a com
 Don't:
 
 ```tsx
-// MyComponent.tsx
+// ❌ Don't
+// MyComponent.tsx (anti-pattern)
 
 /** What a parent passes to `MyComponent`. */
 export type MyComponentProps = {
@@ -151,7 +160,7 @@ export type MyComponentProps = {
 }
 
 /** Shows a name. */
-export const MyComponent = ({ name }: MyComponentProps) => {
+export const MyComponent = ({ name }: MyComponentProps) => { // ❌ not typed with `FC`
 	return <div>{name}</div>
 }
 ```
@@ -163,7 +172,8 @@ Problems with this version:
 Don't:
 
 ```tsx
-// MyComponent.tsx
+// ❌ Don't
+// MyComponent.tsx (anti-pattern)
 
 /** What a parent passes to `MyComponent`. */
 export type MyComponentProps = {
@@ -172,7 +182,7 @@ export type MyComponentProps = {
 }
 
 /** Shows a name. */
-export function MyComponent({ name }: MyComponentProps) {
+export function MyComponent({ name }: MyComponentProps) { // ❌ a function declaration; use an arrow function typed with `FC`
 	return <div>{name}</div>
 }
 ```
@@ -184,12 +194,13 @@ Problems with this version:
 Don't:
 
 ```tsx
-// MyComponent.tsx
+// ❌ Don't
+// MyComponent.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
 /** What a parent passes to `MyComponent`. */
-export type SomeProps = {
+export type SomeProps = { // ❌ name it `MyComponentProps`
 	/** Name to show. */
 	readonly name: string
 }
@@ -207,14 +218,15 @@ Problems with this version:
 Don't:
 
 ```tsx
-// MyComponent.tsx
+// ❌ Don't
+// MyComponent.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
 /** What a parent passes to `MyComponent`. */
 export type MyComponentProps = {
 	/** Name to show. */
-	name: string
+	name: string // ❌ not `readonly`
 }
 
 /** Shows a name. */
@@ -230,6 +242,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 // MyComponent.tsx
 
 import type { FC } from 'react'
@@ -253,6 +266,7 @@ export const MyComponent: FC<MyComponentProps> = ({ name }) => {
 Do:
 
 ```tsx
+// ✅ Do
 // components/ItemList.tsx
 
 import type { ReactNode } from 'react'
@@ -294,20 +308,21 @@ export const ItemList = <T,>({ items, getKey, renderItem }: ItemListProps<T>): R
 Don't:
 
 ```tsx
-// features/recorder/RecorderScreen.tsx
+// ❌ Don't
+// features/recorder/RecorderScreen.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
-import { RecordButton } from '@/features/recorder/RecordButton'
+import { RecordButton } from '@/features/recorder/RecordButton' // ❌ used only here; move it into this screen's folder
 import { useRecorder } from '@/features/recorder/useRecorder'
 
 /** The recorder's screen: its title bar and the record button. */
 export const RecorderScreen: FC = () => {
-	const recorder = useRecorder()
+	const recorder = useRecorder() // ❌ called only to pass down; `RecordButton` should call it
 
 	return (
 		<main>
-			{/* Title bar */}
+			{/* ❌ a region labeled with a comment; make it a `RecorderTitleBar` component */}
 			<header>
 				<h1>Recorder</h1>
 				{recorder.isRecording ? <span>Recording</span> : null}
@@ -333,6 +348,7 @@ Do:
   - index.ts
 
 ```tsx
+// ✅ Do
 // features/recorder/RecorderScreen/RecorderScreen.tsx
 
 import type { FC } from 'react'
@@ -352,6 +368,7 @@ export const RecorderScreen: FC = () => {
 ```
 
 ```tsx
+// ✅ Do
 // features/recorder/RecorderScreen/RecordButton.tsx
 
 import type { FC } from 'react'
@@ -394,7 +411,8 @@ Composition doesn't reduce rendering on its own. A part that receives `children`
 Don't:
 
 ```tsx
-// components/Panel.tsx
+// ❌ Don't
+// components/Panel.tsx (anti-pattern)
 
 import { type FC, type ReactNode, useState } from 'react'
 
@@ -407,11 +425,11 @@ export type PanelProps = {
 	/** Whether the user can collapse the body. */
 	readonly isCollapsible?: boolean
 	/** Whether to show a close button in the header. */
-	readonly showCloseButton?: boolean
+	readonly showCloseButton?: boolean // ❌ needs `onClose`, but nothing ties the two together
 	/** Called when the user presses the close button. */
 	readonly onClose?: () => void
 	/** Label for an extra button in the header. */
-	readonly headerActionLabel?: string
+	readonly headerActionLabel?: string // ❌ a prop for each region; every new need adds another
 	/** Called when the user presses the extra button. */
 	readonly onHeaderAction?: () => void
 	/** Text for a footer under the body. */
@@ -451,6 +469,7 @@ export const Panel: FC<PanelProps> = ({
 					</button>
 				) : null}
 			</header>
+			{/* ❌ collapsing removes the body from the tree, and loses what the user typed */}
 			{isOpen ? <div>{children}</div> : null}
 			{footerText ? <footer>{footerText}</footer> : null}
 		</section>
@@ -478,6 +497,7 @@ Do:
   - index.ts
 
 ```ts
+// ✅ Do
 // components/Panel/PanelContext.ts
 
 import { createContext } from 'react'
@@ -497,6 +517,7 @@ export const PanelContext = createContext<PanelContextValue | null>(null)
 ```
 
 ```tsx
+// ✅ Do
 // components/Panel/Panel.tsx
 
 import { type FC, type ReactNode, useId, useMemo, useState } from 'react'
@@ -541,6 +562,7 @@ export const Panel: FC<PanelProps> = ({ children, isInitiallyOpen = true }) => {
 ```
 
 ```ts
+// ✅ Do
 // components/Panel/usePanel.ts
 
 import { use } from 'react'
@@ -569,6 +591,7 @@ export const usePanel = (): UsePanelResult => {
 ```
 
 ```tsx
+// ✅ Do
 // components/Panel/PanelToggle.tsx
 
 import type { FC } from 'react'
@@ -588,6 +611,7 @@ export const PanelToggle: FC = () => {
 ```
 
 ```tsx
+// ✅ Do
 // components/Panel/PanelBody.tsx
 
 import type { FC, ReactNode } from 'react'
@@ -613,6 +637,7 @@ export const PanelBody: FC<PanelBodyProps> = ({ children }) => {
 ```
 
 ```ts
+// ✅ Do
 // components/Panel/index.ts
 
 export { Panel, type PanelProps } from './Panel'
@@ -626,6 +651,7 @@ export { usePanel, type UsePanelResult } from './usePanel'
 `PanelHeader` and `PanelTitle` only wrap their `children` in a `header` and an `h2`. One context is enough here, because every part that reads it draws `isOpen`.
 
 ```tsx
+// ✅ Do
 // features/checkout/ShippingPanel/ShippingPanel.tsx
 
 import type { FC } from 'react'

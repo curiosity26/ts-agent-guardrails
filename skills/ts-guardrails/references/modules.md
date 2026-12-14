@@ -45,9 +45,11 @@ Exclude generated and tool-dictated files from the matching lint rules in the li
 Don't:
 
 ```ts
-// shared/formatTrackLength.ts
+// ❌ Don't
+// shared/formatTrackLength.ts (anti-pattern)
 
 /** Pads a number to two digits with a leading zero. */
+// ❌ a second export; a helper other files need gets its own file
 export const padTwoDigits = (value: number): string => {
 	return String(value).padStart(2, '0')
 }
@@ -64,7 +66,7 @@ const formatTrackLength = (totalSeconds: number): string => {
 	return `${minutes}:${padTwoDigits(seconds)}`
 }
 
-export default formatTrackLength
+export default formatTrackLength // ❌ default export; use a named export
 ```
 
 Problems with this version:
@@ -75,6 +77,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/formatTrackLength.ts
 
 const padTwoDigits = (value: number): string => {
@@ -106,12 +109,14 @@ export const formatTrackLength = (totalSeconds: number): string => {
 Don't:
 
 ```ts
-// features/lists/exportList.ts
+// ❌ Don't
+// features/lists/exportList.ts (anti-pattern)
 
-import { toCsvRow } from '@/features/lists/toCsvRow'
-import { PathLike, writeFileSync } from 'node:fs'
-import { formatDate } from '../../shared/formatDate'
-import type { ListItem } from '@/api/generated/ListItem.ts'
+// ❌ packages, project and relative imports aren't grouped
+import { toCsvRow } from '@/features/lists/toCsvRow' // ❌ same folder: use './toCsvRow'
+import { PathLike, writeFileSync } from 'node:fs' // ❌ `PathLike` is a type: import it with `type`
+import { formatDate } from '../../shared/formatDate' // ❌ outside the folder: use '@/shared/formatDate'
+import type { ListItem } from '@/api/generated/ListItem.ts' // ❌ no file extension
 ```
 
 Problems with this version:
@@ -124,6 +129,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/lists/exportList.ts
 
 import { type PathLike, writeFileSync } from 'node:fs'

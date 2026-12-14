@@ -45,7 +45,7 @@ tests/validate-skill.py       checks the skill against the Agent Skills spec
 .github/workflows/ci.yml      runs both on every pull request
 ```
 
-`guide/code-style-guide.md` is the single source for the guide. Edit it, then run `tools/split-guide.py` to regenerate the reference files. The validator fails when they're out of date. Three kinds of reference are written by hand: the `core-rules*.md` files, which the skill's `setup.sh` copies into `AGENTS.md`, and `diagnostics.md`.
+`guide/code-style-guide.md` is the single source for the guide. Edit it, then run `tools/split-guide.py` to regenerate the reference files. The validator fails when they're out of date. It also checks the guide's examples: in each section the `Don't` example comes before the `Do`, a `Don't` block starts with `// ❌ Don't` and tags its file path `(anti-pattern)`, and a `Do` block starts with `// ✅ Do`. Agents tend to copy the last example they read, and often read a code block without the label above it. Three kinds of reference are written by hand: the `core-rules*.md` files, which the skill's `setup.sh` copies into `AGENTS.md`, and `diagnostics.md`.
 
 ## Install into a project
 

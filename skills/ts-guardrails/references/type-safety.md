@@ -55,11 +55,12 @@ NEVER use `any`. It turns off type checking for the value and everything it touc
 Don't:
 
 ```ts
-// shared/getErrorMessage.ts
+// ❌ Don't
+// shared/getErrorMessage.ts (anti-pattern)
 
 /** Turns anything that was thrown into a message that can be shown or logged. */
-export const getErrorMessage = (error: any): string => {
-	return error.message
+export const getErrorMessage = (error: any): string => { // ❌ `any` turns off every check on `error`
+	return error.message // ❌ compiles for any value; a thrown string gives `undefined`
 }
 ```
 
@@ -70,6 +71,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/getErrorMessage.ts
 
 /**
@@ -132,7 +134,8 @@ When a library's types are wrong, fix them at one place: wrap the call in a smal
 Don't:
 
 ```ts
-// features/editor/getFirstTrackTitle.ts
+// ❌ Don't
+// features/editor/getFirstTrackTitle.ts (anti-pattern)
 
 import type { Track } from './types'
 
@@ -142,9 +145,10 @@ import type { Track } from './types'
  * @returns The title, or "Untitled" when no track has a title.
  */
 export const getFirstTrackTitle = (tracks: readonly Track[]): string => {
+	// ❌ `as` claims the filter removed `null`; use a type guard
 	const titles = tracks.map((track) => track.title).filter(Boolean) as string[]
 
-	return titles[0]!
+	return titles[0]! // ❌ `!` asserts the list isn't empty
 }
 ```
 
@@ -156,6 +160,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/isDefined.ts
 
 /**
@@ -169,6 +174,7 @@ export const isDefined = <T>(value: T | null | undefined): value is T => {
 ```
 
 ```ts
+// ✅ Do
 // features/editor/getFirstTrackTitle.ts
 
 import { isDefined } from '@/shared/isDefined'
@@ -206,14 +212,15 @@ Prefer immutable data wherever possible:
 Don't:
 
 ```ts
-// features/settings/addTag.ts
+// ❌ Don't
+// features/settings/addTag.ts (anti-pattern)
 
 import type { Settings } from './types'
 
 /** Adds a tag to the settings and keeps the tags sorted. */
 export const addTag = (settings: Settings, tag: string): Settings => {
-	settings.tags.push(tag)
-	settings.tags.sort()
+	settings.tags.push(tag) // ❌ changes the caller's object
+	settings.tags.sort() // ❌ sorts it in place
 
 	return settings
 }
@@ -227,6 +234,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/settings/addTag.ts
 
 import type { Settings } from './types'
@@ -251,10 +259,11 @@ Don't use `enum`. Enums are one of the few TypeScript features that generate run
 Don't:
 
 ```ts
-// features/lists/ListStatus.ts
+// ❌ Don't
+// features/lists/ListStatus.ts (anti-pattern)
 
 /** The states a list can be in. */
-export enum ListStatus {
+export enum ListStatus { // ❌ `enum` generates runtime code; use an `as const` object
 	Draft = 'draft',
 	Published = 'published',
 	Archived = 'archived',
@@ -269,6 +278,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/lists/ListStatus.ts
 
 /** The states a list can be in. Use these members instead of writing the strings by hand. */
@@ -283,6 +293,7 @@ export type ListStatus = (typeof ListStatus)[keyof typeof ListStatus]
 ```
 
 ```ts
+// ✅ Do
 const setStatus = (status: ListStatus): void => {
 	// ...
 }
@@ -298,13 +309,14 @@ Model state that can be in one of several shapes as a union with a shared litera
 Don't:
 
 ```ts
-// features/editor/SaveState.ts
+// ❌ Don't
+// features/editor/SaveState.ts (anti-pattern)
 
 /** Where a document is in the process of being saved. */
 export type SaveState = {
-	readonly isSaving: boolean
+	readonly isSaving: boolean // ❌ separate flags allow impossible states
 	readonly isSaved: boolean
-	readonly savedAt?: Date
+	readonly savedAt?: Date // ❌ optional even when the state guarantees it
 	readonly error?: Error
 }
 ```
@@ -317,6 +329,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/editor/SaveState.ts
 
 /**
@@ -344,7 +357,8 @@ In projects that lint with `typescript-eslint`, its `switch-exhaustiveness-check
 Don't:
 
 ```ts
-// features/editor/getSaveMessage.ts
+// ❌ Don't
+// features/editor/getSaveMessage.ts (anti-pattern)
 
 import type { SaveState } from './SaveState'
 
@@ -361,7 +375,7 @@ export const getSaveMessage = (state: SaveState): string => {
 			return `Saved at ${state.savedAt.toLocaleTimeString()}`
 		case 'failed':
 			return `Couldn't save: ${state.error.message}`
-		default:
+		default: // ❌ hides 'idle' and any new member; call `assertNever`
 			return ''
 	}
 }
@@ -374,6 +388,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/assertNever.ts
 
 /**
@@ -391,6 +406,7 @@ export const assertNever = (value: never): never => {
 ```
 
 ```ts
+// ✅ Do
 // features/editor/getSaveMessage.ts
 
 import { assertNever } from '@/shared/assertNever'
@@ -444,10 +460,11 @@ A receiver says "I accept this", and a giver says "I return this". TypeScript co
 Don't:
 
 ```ts
+// ❌ Don't
 import type { UseDropdownResult } from './useDropdown'
 
 export type TriggerButtonProps = {
-  triggerProps: UseDropdownResult['triggerProps']
+  triggerProps: UseDropdownResult['triggerProps'] // ❌ borrows the giver's type; declare what the receiver needs
 }
 ```
 
@@ -467,6 +484,7 @@ Exceptions:
 Do:
 
 ```ts
+// ✅ Do
 import type { PressEvent } from './PressEvent'
 
 // useDropdown.ts: the giver.
@@ -500,7 +518,8 @@ Use a traditional `function` declaration when an arrow function can't express th
 Don't:
 
 ```ts
-// shared/formatDate.ts
+// ❌ Don't
+// shared/formatDate.ts (anti-pattern)
 
 /**
  * Formats a date for display, in the user's locale.
@@ -511,7 +530,7 @@ export const formatDate = (value: Date | null): string | null => {
 	return value === null ? null : value.toLocaleDateString()
 }
 
-const label = formatDate(new Date())!.toUpperCase()
+const label = formatDate(new Date())!.toUpperCase() // ❌ needs `!`: no overload for a `Date`
 ```
 
 Problems with this version:
@@ -521,6 +540,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/formatDate.ts
 
 /**
@@ -536,6 +556,7 @@ export function formatDate(value: Date | null): string | null {
 ```
 
 ```ts
+// ✅ Do
 // api/assertIsListItem.ts
 
 import type { ListItem } from './generated/ListItem'

@@ -12,7 +12,12 @@ The guide is in three parts, from the most general to the most specific. Each pa
 | [Part 2: TypeScript](#part-2-typescript) | Any TypeScript project: servers, CLIs, libraries, web and native apps | Compiler settings, type safety, data boundaries, documentation, modules, testing tools, suggested lint rules |
 | [Part 3: React](#part-3-react) | React and React Native apps written in TypeScript | Components, composition, state, hooks, rendering, component tests, suggested lint rules, React Native notes |
 
-Most rules come with a `Do` example, a `Don't` example, and the problems with the `Don't` version.
+Most rules come with a `Don't` example, the problems with it, and then a `Do` example. The `Do` always comes last, so the last example in a section is the one to follow. Each example is also marked inside its code, so the mark stays with the code when it's read on its own:
+
+- A `Don't` example starts with `// ❌ Don't`, its file path ends with `(anti-pattern)`, and each line that breaks a rule has a `❌` comment that says why.
+- A `Do` example starts with `// ✅ Do`.
+
+Never copy code from a `Don't` example.
 
 ## Part 1: Practices for Any Project
 
@@ -177,11 +182,12 @@ NEVER use `any`. It turns off type checking for the value and everything it touc
 Don't:
 
 ```ts
-// shared/getErrorMessage.ts
+// ❌ Don't
+// shared/getErrorMessage.ts (anti-pattern)
 
 /** Turns anything that was thrown into a message that can be shown or logged. */
-export const getErrorMessage = (error: any): string => {
-	return error.message
+export const getErrorMessage = (error: any): string => { // ❌ `any` turns off every check on `error`
+	return error.message // ❌ compiles for any value; a thrown string gives `undefined`
 }
 ```
 
@@ -192,6 +198,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/getErrorMessage.ts
 
 /**
@@ -254,7 +261,8 @@ When a library's types are wrong, fix them at one place: wrap the call in a smal
 Don't:
 
 ```ts
-// features/editor/getFirstTrackTitle.ts
+// ❌ Don't
+// features/editor/getFirstTrackTitle.ts (anti-pattern)
 
 import type { Track } from './types'
 
@@ -264,9 +272,10 @@ import type { Track } from './types'
  * @returns The title, or "Untitled" when no track has a title.
  */
 export const getFirstTrackTitle = (tracks: readonly Track[]): string => {
+	// ❌ `as` claims the filter removed `null`; use a type guard
 	const titles = tracks.map((track) => track.title).filter(Boolean) as string[]
 
-	return titles[0]!
+	return titles[0]! // ❌ `!` asserts the list isn't empty
 }
 ```
 
@@ -278,6 +287,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/isDefined.ts
 
 /**
@@ -291,6 +301,7 @@ export const isDefined = <T>(value: T | null | undefined): value is T => {
 ```
 
 ```ts
+// ✅ Do
 // features/editor/getFirstTrackTitle.ts
 
 import { isDefined } from '@/shared/isDefined'
@@ -329,20 +340,21 @@ A boundary is anywhere data enters the app from code TypeScript can't see: a ser
 Don't:
 
 ```ts
-// api/fetchListItems.ts
+// ❌ Don't
+// api/fetchListItems.ts (anti-pattern)
 
 /** One item in a list. Written by hand to match the server's `ListItem`. */
-export type ListItem = {
+export type ListItem = { // ❌ a hand-written copy of a type the server owns
 	id: string
 	label: string
 }
 
 /** Loads the items of one list from the server. */
 export const fetchListItems = async (listId: string): Promise<ListItem[]> => {
-	const response = await fetch(`/api/lists/${listId}/items`)
+	const response = await fetch(`/api/lists/${listId}/items`) // ❌ never checks `response.ok`
 	const data = await response.json()
 
-	return data as ListItem[]
+	return data as ListItem[] // ❌ `as` claims a shape nothing checked
 }
 ```
 
@@ -355,6 +367,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // api/generated/ListItem.ts
 
 // Generated from the server's OpenAPI schema. Do not edit.
@@ -367,6 +380,7 @@ export type ListItem = {
 ```
 
 ```ts
+// ✅ Do
 // api/FieldTypes.ts
 
 /** The name `typeof` returns for a field's type. Only strings, numbers and booleans are supported. */
@@ -390,6 +404,7 @@ export type FieldTypes<T> = {
 ```
 
 ```ts
+// ✅ Do
 // api/isListItem.ts
 
 import type { FieldTypes } from './FieldTypes'
@@ -421,6 +436,7 @@ export const isListItem = (value: unknown): value is ListItem => {
 If the server adds a `createdAt: string` field and the types are regenerated, `listItemFields` fails to compile with `Property 'createdAt' is missing`, until the guard checks it too.
 
 ```ts
+// ✅ Do
 // api/fetchListItems.ts
 
 import type { ListItem } from './generated/ListItem'
@@ -461,14 +477,15 @@ Prefer immutable data wherever possible:
 Don't:
 
 ```ts
-// features/settings/addTag.ts
+// ❌ Don't
+// features/settings/addTag.ts (anti-pattern)
 
 import type { Settings } from './types'
 
 /** Adds a tag to the settings and keeps the tags sorted. */
 export const addTag = (settings: Settings, tag: string): Settings => {
-	settings.tags.push(tag)
-	settings.tags.sort()
+	settings.tags.push(tag) // ❌ changes the caller's object
+	settings.tags.sort() // ❌ sorts it in place
 
 	return settings
 }
@@ -482,6 +499,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/settings/addTag.ts
 
 import type { Settings } from './types'
@@ -506,10 +524,11 @@ Don't use `enum`. Enums are one of the few TypeScript features that generate run
 Don't:
 
 ```ts
-// features/lists/ListStatus.ts
+// ❌ Don't
+// features/lists/ListStatus.ts (anti-pattern)
 
 /** The states a list can be in. */
-export enum ListStatus {
+export enum ListStatus { // ❌ `enum` generates runtime code; use an `as const` object
 	Draft = 'draft',
 	Published = 'published',
 	Archived = 'archived',
@@ -524,6 +543,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/lists/ListStatus.ts
 
 /** The states a list can be in. Use these members instead of writing the strings by hand. */
@@ -538,6 +558,7 @@ export type ListStatus = (typeof ListStatus)[keyof typeof ListStatus]
 ```
 
 ```ts
+// ✅ Do
 const setStatus = (status: ListStatus): void => {
 	// ...
 }
@@ -553,13 +574,14 @@ Model state that can be in one of several shapes as a union with a shared litera
 Don't:
 
 ```ts
-// features/editor/SaveState.ts
+// ❌ Don't
+// features/editor/SaveState.ts (anti-pattern)
 
 /** Where a document is in the process of being saved. */
 export type SaveState = {
-	readonly isSaving: boolean
+	readonly isSaving: boolean // ❌ separate flags allow impossible states
 	readonly isSaved: boolean
-	readonly savedAt?: Date
+	readonly savedAt?: Date // ❌ optional even when the state guarantees it
 	readonly error?: Error
 }
 ```
@@ -572,6 +594,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/editor/SaveState.ts
 
 /**
@@ -599,7 +622,8 @@ In projects that lint with `typescript-eslint`, its `switch-exhaustiveness-check
 Don't:
 
 ```ts
-// features/editor/getSaveMessage.ts
+// ❌ Don't
+// features/editor/getSaveMessage.ts (anti-pattern)
 
 import type { SaveState } from './SaveState'
 
@@ -616,7 +640,7 @@ export const getSaveMessage = (state: SaveState): string => {
 			return `Saved at ${state.savedAt.toLocaleTimeString()}`
 		case 'failed':
 			return `Couldn't save: ${state.error.message}`
-		default:
+		default: // ❌ hides 'idle' and any new member; call `assertNever`
 			return ''
 	}
 }
@@ -629,6 +653,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/assertNever.ts
 
 /**
@@ -646,6 +671,7 @@ export const assertNever = (value: never): never => {
 ```
 
 ```ts
+// ✅ Do
 // features/editor/getSaveMessage.ts
 
 import { assertNever } from '@/shared/assertNever'
@@ -699,10 +725,11 @@ A receiver says "I accept this", and a giver says "I return this". TypeScript co
 Don't:
 
 ```ts
+// ❌ Don't
 import type { UseDropdownResult } from './useDropdown'
 
 export type TriggerButtonProps = {
-  triggerProps: UseDropdownResult['triggerProps']
+  triggerProps: UseDropdownResult['triggerProps'] // ❌ borrows the giver's type; declare what the receiver needs
 }
 ```
 
@@ -722,6 +749,7 @@ Exceptions:
 Do:
 
 ```ts
+// ✅ Do
 import type { PressEvent } from './PressEvent'
 
 // useDropdown.ts: the giver.
@@ -755,7 +783,8 @@ Use a traditional `function` declaration when an arrow function can't express th
 Don't:
 
 ```ts
-// shared/formatDate.ts
+// ❌ Don't
+// shared/formatDate.ts (anti-pattern)
 
 /**
  * Formats a date for display, in the user's locale.
@@ -766,7 +795,7 @@ export const formatDate = (value: Date | null): string | null => {
 	return value === null ? null : value.toLocaleDateString()
 }
 
-const label = formatDate(new Date())!.toUpperCase()
+const label = formatDate(new Date())!.toUpperCase() // ❌ needs `!`: no overload for a `Date`
 ```
 
 Problems with this version:
@@ -776,6 +805,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/formatDate.ts
 
 /**
@@ -791,6 +821,7 @@ export function formatDate(value: Date | null): string | null {
 ```
 
 ```ts
+// ✅ Do
 // api/assertIsListItem.ts
 
 import type { ListItem } from './generated/ListItem'
@@ -851,10 +882,12 @@ Write docblocks as `/** ... */` comments in [TSDoc](https://tsdoc.org) syntax, d
 Don't:
 
 ```ts
-// features/playlists/moveTrack.ts
+// ❌ Don't
+// features/playlists/moveTrack.ts (anti-pattern)
 
 import type { Playlist } from './Playlist'
 
+// ❌ restates the names, repeats the types, and leaves out the `RangeError`
 /**
  * Move track.
  *
@@ -877,6 +910,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/playlists/Playlist.ts
 
 import type { Track } from './Track'
@@ -902,6 +936,7 @@ export type Playlist = {
 ```
 
 ```ts
+// ✅ Do
 // features/playlists/moveTrack.ts
 
 import type { Playlist } from './Playlist'
@@ -981,9 +1016,11 @@ Exclude generated and tool-dictated files from the matching lint rules in the li
 Don't:
 
 ```ts
-// shared/formatTrackLength.ts
+// ❌ Don't
+// shared/formatTrackLength.ts (anti-pattern)
 
 /** Pads a number to two digits with a leading zero. */
+// ❌ a second export; a helper other files need gets its own file
 export const padTwoDigits = (value: number): string => {
 	return String(value).padStart(2, '0')
 }
@@ -1000,7 +1037,7 @@ const formatTrackLength = (totalSeconds: number): string => {
 	return `${minutes}:${padTwoDigits(seconds)}`
 }
 
-export default formatTrackLength
+export default formatTrackLength // ❌ default export; use a named export
 ```
 
 Problems with this version:
@@ -1011,6 +1048,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/formatTrackLength.ts
 
 const padTwoDigits = (value: number): string => {
@@ -1042,12 +1080,14 @@ export const formatTrackLength = (totalSeconds: number): string => {
 Don't:
 
 ```ts
-// features/lists/exportList.ts
+// ❌ Don't
+// features/lists/exportList.ts (anti-pattern)
 
-import { toCsvRow } from '@/features/lists/toCsvRow'
-import { PathLike, writeFileSync } from 'node:fs'
-import { formatDate } from '../../shared/formatDate'
-import type { ListItem } from '@/api/generated/ListItem.ts'
+// ❌ packages, project and relative imports aren't grouped
+import { toCsvRow } from '@/features/lists/toCsvRow' // ❌ same folder: use './toCsvRow'
+import { PathLike, writeFileSync } from 'node:fs' // ❌ `PathLike` is a type: import it with `type`
+import { formatDate } from '../../shared/formatDate' // ❌ outside the folder: use '@/shared/formatDate'
+import type { ListItem } from '@/api/generated/ListItem.ts' // ❌ no file extension
 ```
 
 Problems with this version:
@@ -1060,6 +1100,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/lists/exportList.ts
 
 import { type PathLike, writeFileSync } from 'node:fs'
@@ -1095,24 +1136,27 @@ To fake the network, there are two good options:
 Don't:
 
 ```ts
-// api/fetchListItems.test.ts
+// ❌ Don't
+// api/fetchListItems.test.ts (anti-pattern)
 
 import { describe, expect, it, vi } from 'vitest'
 
 import { fetchListItems } from './fetchListItems'
 import { isListItem } from './isListItem'
 
+// ❌ mocks a module the project owns, so the real guard never runs
 vi.mock('./isListItem', () => ({
 	isListItem: vi.fn(() => true),
 }))
 
 describe('fetchListItems', () => {
-	it('works', async () => {
+	it('works', async () => { // ❌ the name describes nothing
+		// ❌ replaces `fetch` by hand and never restores it
 		globalThis.fetch = vi.fn(() => Promise.resolve(new Response('[{}]')))
 
 		await fetchListItems('fruit')
 
-		expect(isListItem).toHaveBeenCalled()
+		expect(isListItem).toHaveBeenCalled() // ❌ checks a call, not the result
 	})
 })
 ```
@@ -1127,6 +1171,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // vitest.setup.ts
 
 import { vi } from 'vitest'
@@ -1138,6 +1183,7 @@ fetchMocker.enableMocks()
 ```
 
 ```ts
+// ✅ Do
 // api/fetchListItems.test.ts
 
 import { afterEach, describe, expect, it } from 'vitest'
@@ -1277,7 +1323,8 @@ Don't:
   - index.ts
 
 ```tsx
-// MyComponent/MyChildComponent.tsx
+// ❌ Don't
+// MyComponent/MyChildComponent.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
@@ -1294,7 +1341,8 @@ export const MyChildComponent: FC<MyChildComponentProps> = ({ name }) => {
 ```
 
 ```tsx
-// MyComponent/MyBadComponent.tsx
+// ❌ Don't
+// MyComponent/MyBadComponent.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
@@ -1307,14 +1355,17 @@ export type MyBadComponentProps = {
 }
 
 /** Shows a name. */
+// ❌ named `MyBadComponent`, but its folder is `MyComponent`
 export const MyBadComponent: FC<MyBadComponentProps> = ({ name }) => {
 	return <MyChildComponent name={name} />
 }
 ```
 
 ```ts
-// MyComponent/index.ts
+// ❌ Don't
+// MyComponent/index.ts (anti-pattern)
 
+// ❌ the folder's entry doesn't match the folder's name
 export { MyBadComponent, type MyBadComponentProps } from './MyBadComponent'
 ```
 
@@ -1330,6 +1381,7 @@ Do:
   - index.ts
 
 ```tsx
+// ✅ Do
 // MyComponent/MyChildComponent.tsx
 
 import type { FC } from 'react'
@@ -1347,6 +1399,7 @@ export const MyChildComponent: FC<MyChildComponentProps> = ({ name }) => {
 ```
 
 ```tsx
+// ✅ Do
 // MyComponent/MyComponent.tsx
 
 import type { FC } from 'react'
@@ -1366,6 +1419,7 @@ export const MyComponent: FC<MyComponentProps> = ({ name }) => {
 ```
 
 ```ts
+// ✅ Do
 // MyComponent/index.ts
 
 export { MyComponent, type MyComponentProps } from './MyComponent'
@@ -1382,7 +1436,8 @@ Every prop is marked `readonly`. Props are inputs owned by the parent, and a com
 Don't:
 
 ```tsx
-// MyComponent.tsx
+// ❌ Don't
+// MyComponent.tsx (anti-pattern)
 
 /** What a parent passes to `MyComponent`. */
 export type MyComponentProps = {
@@ -1391,7 +1446,7 @@ export type MyComponentProps = {
 }
 
 /** Shows a name. */
-export const MyComponent = ({ name }: MyComponentProps) => {
+export const MyComponent = ({ name }: MyComponentProps) => { // ❌ not typed with `FC`
 	return <div>{name}</div>
 }
 ```
@@ -1403,7 +1458,8 @@ Problems with this version:
 Don't:
 
 ```tsx
-// MyComponent.tsx
+// ❌ Don't
+// MyComponent.tsx (anti-pattern)
 
 /** What a parent passes to `MyComponent`. */
 export type MyComponentProps = {
@@ -1412,7 +1468,7 @@ export type MyComponentProps = {
 }
 
 /** Shows a name. */
-export function MyComponent({ name }: MyComponentProps) {
+export function MyComponent({ name }: MyComponentProps) { // ❌ a function declaration; use an arrow function typed with `FC`
 	return <div>{name}</div>
 }
 ```
@@ -1424,12 +1480,13 @@ Problems with this version:
 Don't:
 
 ```tsx
-// MyComponent.tsx
+// ❌ Don't
+// MyComponent.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
 /** What a parent passes to `MyComponent`. */
-export type SomeProps = {
+export type SomeProps = { // ❌ name it `MyComponentProps`
 	/** Name to show. */
 	readonly name: string
 }
@@ -1447,14 +1504,15 @@ Problems with this version:
 Don't:
 
 ```tsx
-// MyComponent.tsx
+// ❌ Don't
+// MyComponent.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
 /** What a parent passes to `MyComponent`. */
 export type MyComponentProps = {
 	/** Name to show. */
-	name: string
+	name: string // ❌ not `readonly`
 }
 
 /** Shows a name. */
@@ -1470,6 +1528,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 // MyComponent.tsx
 
 import type { FC } from 'react'
@@ -1493,6 +1552,7 @@ export const MyComponent: FC<MyComponentProps> = ({ name }) => {
 Do:
 
 ```tsx
+// ✅ Do
 // components/ItemList.tsx
 
 import type { ReactNode } from 'react'
@@ -1534,20 +1594,21 @@ export const ItemList = <T,>({ items, getKey, renderItem }: ItemListProps<T>): R
 Don't:
 
 ```tsx
-// features/recorder/RecorderScreen.tsx
+// ❌ Don't
+// features/recorder/RecorderScreen.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
-import { RecordButton } from '@/features/recorder/RecordButton'
+import { RecordButton } from '@/features/recorder/RecordButton' // ❌ used only here; move it into this screen's folder
 import { useRecorder } from '@/features/recorder/useRecorder'
 
 /** The recorder's screen: its title bar and the record button. */
 export const RecorderScreen: FC = () => {
-	const recorder = useRecorder()
+	const recorder = useRecorder() // ❌ called only to pass down; `RecordButton` should call it
 
 	return (
 		<main>
-			{/* Title bar */}
+			{/* ❌ a region labeled with a comment; make it a `RecorderTitleBar` component */}
 			<header>
 				<h1>Recorder</h1>
 				{recorder.isRecording ? <span>Recording</span> : null}
@@ -1573,6 +1634,7 @@ Do:
   - index.ts
 
 ```tsx
+// ✅ Do
 // features/recorder/RecorderScreen/RecorderScreen.tsx
 
 import type { FC } from 'react'
@@ -1592,6 +1654,7 @@ export const RecorderScreen: FC = () => {
 ```
 
 ```tsx
+// ✅ Do
 // features/recorder/RecorderScreen/RecordButton.tsx
 
 import type { FC } from 'react'
@@ -1634,7 +1697,8 @@ Composition doesn't reduce rendering on its own. A part that receives `children`
 Don't:
 
 ```tsx
-// components/Panel.tsx
+// ❌ Don't
+// components/Panel.tsx (anti-pattern)
 
 import { type FC, type ReactNode, useState } from 'react'
 
@@ -1647,11 +1711,11 @@ export type PanelProps = {
 	/** Whether the user can collapse the body. */
 	readonly isCollapsible?: boolean
 	/** Whether to show a close button in the header. */
-	readonly showCloseButton?: boolean
+	readonly showCloseButton?: boolean // ❌ needs `onClose`, but nothing ties the two together
 	/** Called when the user presses the close button. */
 	readonly onClose?: () => void
 	/** Label for an extra button in the header. */
-	readonly headerActionLabel?: string
+	readonly headerActionLabel?: string // ❌ a prop for each region; every new need adds another
 	/** Called when the user presses the extra button. */
 	readonly onHeaderAction?: () => void
 	/** Text for a footer under the body. */
@@ -1691,6 +1755,7 @@ export const Panel: FC<PanelProps> = ({
 					</button>
 				) : null}
 			</header>
+			{/* ❌ collapsing removes the body from the tree, and loses what the user typed */}
 			{isOpen ? <div>{children}</div> : null}
 			{footerText ? <footer>{footerText}</footer> : null}
 		</section>
@@ -1718,6 +1783,7 @@ Do:
   - index.ts
 
 ```ts
+// ✅ Do
 // components/Panel/PanelContext.ts
 
 import { createContext } from 'react'
@@ -1737,6 +1803,7 @@ export const PanelContext = createContext<PanelContextValue | null>(null)
 ```
 
 ```tsx
+// ✅ Do
 // components/Panel/Panel.tsx
 
 import { type FC, type ReactNode, useId, useMemo, useState } from 'react'
@@ -1781,6 +1848,7 @@ export const Panel: FC<PanelProps> = ({ children, isInitiallyOpen = true }) => {
 ```
 
 ```ts
+// ✅ Do
 // components/Panel/usePanel.ts
 
 import { use } from 'react'
@@ -1809,6 +1877,7 @@ export const usePanel = (): UsePanelResult => {
 ```
 
 ```tsx
+// ✅ Do
 // components/Panel/PanelToggle.tsx
 
 import type { FC } from 'react'
@@ -1828,6 +1897,7 @@ export const PanelToggle: FC = () => {
 ```
 
 ```tsx
+// ✅ Do
 // components/Panel/PanelBody.tsx
 
 import type { FC, ReactNode } from 'react'
@@ -1853,6 +1923,7 @@ export const PanelBody: FC<PanelBodyProps> = ({ children }) => {
 ```
 
 ```ts
+// ✅ Do
 // components/Panel/index.ts
 
 export { Panel, type PanelProps } from './Panel'
@@ -1866,6 +1937,7 @@ export { usePanel, type UsePanelResult } from './usePanel'
 `PanelHeader` and `PanelTitle` only wrap their `children` in a `header` and an `h2`. One context is enough here, because every part that reads it draws `isOpen`.
 
 ```tsx
+// ✅ Do
 // features/checkout/ShippingPanel/ShippingPanel.tsx
 
 import type { FC } from 'react'
@@ -1919,9 +1991,10 @@ Never keep mutable state in module scope for UI. A `let` or a `Map` at the top o
 Don't:
 
 ```ts
-// features/recorder/recorderSession.ts
+// ❌ Don't
+// features/recorder/recorderSession.ts (anti-pattern)
 
-let isRecording = false
+let isRecording = false // ❌ module state React can't see; use a provider
 
 /** Starts a recording. */
 export const startRecording = (): void => {
@@ -1948,6 +2021,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/recorder/RecorderContext.ts
 
 import { createContext } from 'react'
@@ -1967,6 +2041,7 @@ export const RecorderContext = createContext<RecorderContextValue | null>(null)
 ```
 
 ```tsx
+// ✅ Do
 // features/recorder/RecorderProvider.tsx
 
 import { type FC, type ReactNode, useMemo, useState } from 'react'
@@ -2001,6 +2076,7 @@ export const RecorderProvider: FC<RecorderProviderProps> = ({ children }) => {
 ```
 
 ```ts
+// ✅ Do
 // features/recorder/useRecorder.ts
 
 import { use } from 'react'
@@ -2049,7 +2125,8 @@ Loading and error states:
 Don't:
 
 ```tsx
-// DataList.tsx
+// ❌ Don't
+// DataList.tsx (anti-pattern)
 
 import { type FC, useEffect, useState } from 'react'
 
@@ -2067,12 +2144,13 @@ export type DataListProps = {
  * Handles its own loading and error states.
  */
 export const DataList: FC<DataListProps> = ({ listId }) => {
-	const [items, setItems] = useState<any[]>([])
-	const [loading, setLoading] = useState(true)
+	const [items, setItems] = useState<any[]>([]) // ❌ `any`
+	const [loading, setLoading] = useState(true) // ❌ loading and errors by hand; use `use()` and `<Suspense>`
 	const [err, setErr] = useState<any>(null)
-	const [q, setQ] = useState('')
+	const [q, setQ] = useState('') // ❌ a name that hides what it holds
 	const [asc, setAsc] = useState(true)
 
+	// ❌ no cleanup: a slow response can overwrite a newer one
 	useEffect(() => {
 		setLoading(true)
 		fetchListItems(listId)
@@ -2089,7 +2167,7 @@ export const DataList: FC<DataListProps> = ({ listId }) => {
 	if (loading) return <p>Loading…</p>
 	if (err) return <p>Error: {err.message}</p>
 
-	// sorts state in place and recalculates on every render
+	// ❌ sorts state in place, and again on every keystroke
 	const sorted = items.sort((a, b) =>
 		asc ? a.label.localeCompare(b.label) : b.label.localeCompare(a.label),
 	)
@@ -2130,6 +2208,7 @@ Do:
 `ListItem` is the generated type from [Data Boundaries](#data-boundaries), and `fetchListItems` is the guarded fetch from the same section.
 
 ```ts
+// ✅ Do
 // features/lists/DataList/getListItems.ts
 
 import { fetchListItems } from '@/api/fetchListItems'
@@ -2169,6 +2248,7 @@ export const getListItems = (listId: string): Promise<readonly ListItem[]> => {
 ```
 
 ```ts
+// ✅ Do
 // features/lists/DataList/useDataList.ts
 
 import { use, useMemo, useState } from 'react'
@@ -2226,6 +2306,7 @@ export const useDataList = (listId: string): UseDataListResult => {
 ```
 
 ```tsx
+// ✅ Do
 // features/lists/DataList/DataListContent.tsx
 
 import type { FC } from 'react'
@@ -2265,6 +2346,7 @@ export const DataListContent: FC<DataListContentProps> = ({ listId }) => {
 ```
 
 ```tsx
+// ✅ Do
 // features/lists/DataList/DataList.tsx
 
 import { type FC, Suspense } from 'react'
@@ -2300,6 +2382,7 @@ export const DataList: FC<DataListProps> = ({ listId }) => {
 ```
 
 ```ts
+// ✅ Do
 // features/lists/DataList/index.ts
 
 export { DataList, type DataListProps } from './DataList'
@@ -2376,7 +2459,8 @@ A remount costs more than any re-render. The component's state is lost, all its 
 Don't:
 
 ```tsx
-// features/layout/SplitHandle.tsx
+// ❌ Don't
+// features/layout/SplitHandle.tsx (anti-pattern)
 
 import { type FC, type PointerEvent, useState } from 'react'
 
@@ -2388,8 +2472,8 @@ export type SplitHandleProps = {
 
 /** A bar the user drags sideways to resize the panel next to it. */
 export const SplitHandle: FC<SplitHandleProps> = ({ onResize }) => {
-	const [startX, setStartX] = useState<number | null>(null)
-	const [currentX, setCurrentX] = useState(0)
+	const [startX, setStartX] = useState<number | null>(null) // ❌ never drawn; use a ref
+	const [currentX, setCurrentX] = useState(0) // ❌ renders on every pointer move
 
 	const startDrag = (event: PointerEvent<HTMLDivElement>) => {
 		setStartX(event.clientX)
@@ -2426,6 +2510,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 // features/layout/SplitHandle.tsx
 
 import { type FC, type PointerEvent, useRef } from 'react'
@@ -2473,7 +2558,8 @@ The file that owns a subscription keeps a set of listeners in module scope, and 
 Don't:
 
 ```ts
-// hooks/useNow.ts
+// ❌ Don't
+// hooks/useNow.ts (anti-pattern)
 
 import { useEffect, useState } from 'react'
 
@@ -2482,7 +2568,7 @@ export const useNow = (): string => {
 	const [now, setNow] = useState(() => new Date().toISOString())
 
 	useEffect(() => {
-		const timer = setInterval(() => {
+		const timer = setInterval(() => { // ❌ a timer and a render for every caller
 			setNow(new Date().toISOString())
 		}, 1000)
 
@@ -2496,7 +2582,8 @@ export const useNow = (): string => {
 ```
 
 ```tsx
-// features/tasks/TaskList/TaskList.tsx
+// ❌ Don't
+// features/tasks/TaskList/TaskList.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
@@ -2513,7 +2600,7 @@ export type TaskListProps = {
 
 /** Shows the user's tasks, and marks the overdue ones. */
 export const TaskList: FC<TaskListProps> = ({ tasks }) => {
-	const now = useNow()
+	const now = useNow() // ❌ draws nothing from it, and renders every row every second
 
 	return (
 		<ul>
@@ -2534,6 +2621,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // shared/subscribeToClock.ts
 
 const listeners = new Set<() => void>()
@@ -2569,6 +2657,7 @@ export const subscribeToClock = (onTick: () => void): (() => void) => {
 ```
 
 ```ts
+// ✅ Do
 // hooks/useIsPast.ts
 
 import { useSyncExternalStore } from 'react'
@@ -2592,6 +2681,7 @@ export const useIsPast = (isoTime: string): boolean => {
 ```
 
 ```tsx
+// ✅ Do
 // features/tasks/TaskList/DueBadge.tsx
 
 import type { FC } from 'react'
@@ -2629,7 +2719,8 @@ A clock that shows hours and minutes uses the same subscription, with a snapshot
 Don't:
 
 ```tsx
-// features/chat/ChatScreen/ChatScreen.tsx
+// ❌ Don't
+// features/chat/ChatScreen/ChatScreen.tsx (anti-pattern)
 
 import { type FC, useState } from 'react'
 
@@ -2640,8 +2731,8 @@ import { MessageList } from './MessageList'
 
 /** The chat screen: the conversation so far, and a box to write the next message. */
 export const ChatScreen: FC = () => {
-	const { sendMessage } = useChat()
-	const [draft, setDraft] = useState('')
+	const { sendMessage } = useChat() // ❌ called only to pass down
+	const [draft, setDraft] = useState('') // ❌ never drawn here; renders the screen on every keystroke
 
 	return (
 		<main>
@@ -2661,6 +2752,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 // features/chat/ChatScreen/ChatScreen.tsx
 
 import type { FC } from 'react'
@@ -2680,6 +2772,7 @@ export const ChatScreen: FC = () => {
 ```
 
 ```tsx
+// ✅ Do
 // features/chat/ChatScreen/MessageComposer.tsx
 
 import { type FC, type FormEvent, useState } from 'react'
@@ -2722,7 +2815,8 @@ A context has no way to select part of its value. When the value changes, every 
 Don't:
 
 ```tsx
-// features/cart/CartProvider.tsx
+// ❌ Don't
+// features/cart/CartProvider.tsx (anti-pattern)
 
 import { type FC, type ReactNode, useMemo, useState } from 'react'
 
@@ -2738,14 +2832,15 @@ export type CartProviderProps = {
 export const CartProvider: FC<CartProviderProps> = ({ children }) => {
 	const [productIds, setProductIds] = useState<readonly string[]>([])
 
+	// ❌ one value rebuilt on every change, so every reader renders
 	const value = useMemo(
 		() => ({
 			productIds,
 			addProduct: (productId: string) => {
-				setProductIds([...productIds, productId])
+				setProductIds([...productIds, productId]) // ❌ reads the closure; use an updater
 			},
 			clear: () => {
-				setProductIds([])
+				setProductIds([]) // ❌ a new array even when the cart is empty
 			},
 		}),
 		[productIds],
@@ -2756,7 +2851,8 @@ export const CartProvider: FC<CartProviderProps> = ({ children }) => {
 ```
 
 ```tsx
-// features/cart/AddToCartButton.tsx
+// ❌ Don't
+// features/cart/AddToCartButton.tsx (anti-pattern)
 
 import type { FC } from 'react'
 
@@ -2770,7 +2866,7 @@ export type AddToCartButtonProps = {
 
 /** Adds one of a product to the cart. */
 export const AddToCartButton: FC<AddToCartButtonProps> = ({ productId }) => {
-	const { addProduct } = useCart()
+	const { addProduct } = useCart() // ❌ renders whenever the cart changes
 
 	return (
 		<button type="button" onClick={() => addProduct(productId)}>
@@ -2790,6 +2886,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/cart/CartActionsContext.ts
 
 import { createContext } from 'react'
@@ -2807,6 +2904,7 @@ export const CartActionsContext = createContext<CartActions | null>(null)
 ```
 
 ```tsx
+// ✅ Do
 // features/cart/CartProvider.tsx
 
 import { type FC, type ReactNode, useMemo, useState } from 'react'
@@ -2850,6 +2948,7 @@ export const CartProvider: FC<CartProviderProps> = ({ children }) => {
 ```
 
 ```tsx
+// ✅ Do
 // features/cart/AddToCartButton.tsx
 
 import type { FC } from 'react'
@@ -2890,7 +2989,8 @@ Write a memoized component as an arrow function passed to `memo()`, typed with `
 Don't:
 
 ```tsx
-// features/tasks/TaskList/TaskList.tsx
+// ❌ Don't
+// features/tasks/TaskList/TaskList.tsx (anti-pattern)
 
 import { type FC, useState } from 'react'
 
@@ -2916,9 +3016,10 @@ export const TaskList: FC<TaskListProps> = ({ initialTasks }) => {
 			<ul>
 				{tasks.map((task, index) => (
 					<TaskRow
-						key={index}
+						key={index} // ❌ an index key gives rows each other's props after an insert
 						task={task}
-						selectedTaskId={selectedTaskId}
+						selectedTaskId={selectedTaskId} // ❌ every row renders on each selection; pass `isSelected`
+						// ❌ new functions for every row on every render, so `memo()` never skips one
 						onSelect={() => setSelectedTaskId(task.id)}
 						onToggle={() => toggleTask(task.id)}
 					/>
@@ -2938,6 +3039,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 // features/tasks/TaskList/TaskList.tsx
 
 import { type FC, useState } from 'react'
@@ -2978,6 +3080,7 @@ export const TaskList: FC<TaskListProps> = ({ initialTasks }) => {
 ```
 
 ```tsx
+// ✅ Do
 // features/tasks/TaskList/TaskRow.tsx
 
 import { type FC, memo } from 'react'
@@ -3037,7 +3140,8 @@ TaskRow.displayName = 'TaskRow'
 Don't:
 
 ```ts
-// features/tasks/TaskList/useTaskList.ts
+// ❌ Don't
+// features/tasks/TaskList/useTaskList.ts (anti-pattern)
 
 import { useCallback, useEffect, useState } from 'react'
 
@@ -3060,8 +3164,9 @@ export type UseTaskListResult = {
  */
 export const useTaskList = (initialTasks: readonly Task[]): UseTaskListResult => {
 	const [tasks, setTasks] = useState(initialTasks)
-	const [remainingCount, setRemainingCount] = useState(0)
+	const [remainingCount, setRemainingCount] = useState(0) // ❌ derived; compute it while rendering
 
+	// ❌ state set from an effect: two renders per change, the first one stale
 	useEffect(() => {
 		setRemainingCount(tasks.filter((task) => !task.isDone).length)
 	}, [tasks])
@@ -3069,13 +3174,14 @@ export const useTaskList = (initialTasks: readonly Task[]): UseTaskListResult =>
 	const toggleTask = useCallback(
 		(taskId: string) => {
 			setTasks(
+				// ❌ reads `tasks` from the closure, and copies every task
 				tasks.map((task) => ({
 					...task,
 					isDone: task.id === taskId ? !task.isDone : task.isDone,
 				})),
 			)
 		},
-		[tasks],
+		[tasks], // ❌ a new `toggleTask` after every change
 	)
 
 	return { tasks, remainingCount, toggleTask }
@@ -3091,6 +3197,7 @@ Problems with this version:
 Do:
 
 ```ts
+// ✅ Do
 // features/tasks/TaskList/useTaskList.ts
 
 import { useCallback, useState } from 'react'
@@ -3141,6 +3248,7 @@ React keeps a component's state only while the same component type sits at the s
 Don't:
 
 ```tsx
+// ❌ Don't: a wrapper in only one branch, so `TaskList` remounts on every flip
 {isCompact ? (
 	<TaskList initialTasks={tasks} />
 ) : (
@@ -3157,6 +3265,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 <section className={isCompact ? 'compact' : undefined}>
 	<TaskList initialTasks={tasks} />
 </section>
@@ -3190,21 +3299,23 @@ These are the React tools and conventions for the practices in [Testing](#testin
 Don't:
 
 ```tsx
-// features/lists/DataList/useDataList.test.tsx
+// ❌ Don't
+// features/lists/DataList/useDataList.test.tsx (anti-pattern)
 
 import { render, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { DataList } from './DataList'
 import { getListItems } from './getListItems'
-import { sortItems, useDataList } from './useDataList'
+import { sortItems, useDataList } from './useDataList' // ❌ `sortItems` is exported only for this test
 
+// ❌ mocks a module the project owns
 vi.mock('./getListItems', () => ({
 	getListItems: vi.fn(() => Promise.resolve([])),
 }))
 
 describe('sortItems', () => {
-	it('works', () => {
+	it('works', () => { // ❌ the name describes nothing
 		const items = [
 			{ id: '1', label: 'b', pinned: false },
 			{ id: '2', label: 'a', pinned: false },
@@ -3214,11 +3325,11 @@ describe('sortItems', () => {
 	})
 })
 
-describe('useDataList', () => {
+describe('useDataList', () => { // ❌ tests an internal of `DataList`
 	it('calls getListItems with the list id', () => {
 		renderHook(() => useDataList('fruit'))
 
-		expect(getListItems).toHaveBeenCalledWith('fruit')
+		expect(getListItems).toHaveBeenCalledWith('fruit') // ❌ checks a call, not what the user sees
 	})
 })
 
@@ -3226,7 +3337,7 @@ describe('DataList', () => {
 	it('matches the snapshot', () => {
 		const { container } = render(<DataList listId="fruit" />)
 
-		expect(container).toMatchSnapshot()
+		expect(container).toMatchSnapshot() // ❌ says nothing about what should be true
 	})
 })
 ```
@@ -3243,6 +3354,7 @@ Problems with this version:
 Do:
 
 ```tsx
+// ✅ Do
 // features/lists/DataList/DataList.test.tsx
 
 import { render, screen } from '@testing-library/react'
