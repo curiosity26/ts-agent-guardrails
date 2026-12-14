@@ -17,6 +17,35 @@ Never keep mutable state in module scope for UI. A `let` or a `Map` at the top o
 - **A cache of fetched data**, with an explicit eviction rule. It's a data cache rather than UI state (see [Stable Promises](#stable-promises)).
 - **A subscription to something outside React**, like the clock, the window or a socket, that components read with `useSyncExternalStore`. It needs a set of listeners, and it must start with the first subscriber and stop with the last (see [Values That Change on Their Own](react-rendering.md#values-that-change-on-their-own)).
 
+Don't:
+
+```ts
+// features/recorder/recorderSession.ts
+
+let isRecording = false
+
+/** Starts a recording. */
+export const startRecording = (): void => {
+	isRecording = true
+}
+
+/** Stops the recording. */
+export const stopRecording = (): void => {
+	isRecording = false
+}
+
+/** Says whether a recording is running. */
+export const getIsRecording = (): boolean => {
+	return isRecording
+}
+```
+
+Problems with this version:
+
+- React doesn't know when `isRecording` changes, so components that read it don't re-render.
+- The value outlives the component tree. It survives unmounting and hot reloads, and leaks from one test into the next.
+- A file of related functions breaks the one-export-per-file rule. It's a sign the state needs a provider.
+
 Do:
 
 ```ts
@@ -98,35 +127,6 @@ export const useRecorder = (): UseRecorderResult => {
 }
 ```
 
-Don't:
-
-```ts
-// features/recorder/recorderSession.ts
-
-let isRecording = false
-
-/** Starts a recording. */
-export const startRecording = (): void => {
-	isRecording = true
-}
-
-/** Stops the recording. */
-export const stopRecording = (): void => {
-	isRecording = false
-}
-
-/** Says whether a recording is running. */
-export const getIsRecording = (): boolean => {
-	return isRecording
-}
-```
-
-Problems with this version:
-
-- React doesn't know when `isRecording` changes, so components that read it don't re-render.
-- The value outlives the component tree. It survives unmounting and hot reloads, and leaks from one test into the next.
-- A file of related functions breaks the one-export-per-file rule. It's a sign the state needs a provider.
-
 ## Hooks
 
 Hooks let us group stateful logic by domain and keep components focused on rendering. A component should call hooks and render their results. It shouldn't fetch, filter, or transform data itself.
@@ -146,6 +146,78 @@ Loading and error states:
 - **Default:** for data that's only displayed, read it with `use()` and let `<Suspense>` and an error boundary handle the loading and error states. In that case, don't track `isLoading` or `error` in the component or hook. The example below follows this default.
 - **Exception:** when a read is mixed with edits to the same data, polled on an interval, or comes from a synchronous source, a `use<Domain>` hook that owns its own loading and error state is fine. Model that state as a discriminated union (see [Discriminated Unions](type-safety.md#discriminated-unions)), not as separate `isLoading` and `error` flags.
 - Promises passed to `use()` must be stable across renders. Create them in a cache or a parent, never inline during render (see [Stable Promises](#stable-promises)).
+
+Don't:
+
+```tsx
+// DataList.tsx
+
+import { type FC, useEffect, useState } from 'react'
+
+import { fetchListItems } from '@/api/fetchListItems'
+
+/** What a parent passes to `DataList`. */
+export type DataListProps = {
+	/** ID of the list to show. */
+	readonly listId: string
+}
+
+/**
+ * Shows a list of items that the user can search and sort.
+ *
+ * Handles its own loading and error states.
+ */
+export const DataList: FC<DataListProps> = ({ listId }) => {
+	const [items, setItems] = useState<any[]>([])
+	const [loading, setLoading] = useState(true)
+	const [err, setErr] = useState<any>(null)
+	const [q, setQ] = useState('')
+	const [asc, setAsc] = useState(true)
+
+	useEffect(() => {
+		setLoading(true)
+		fetchListItems(listId)
+			.then((res) => {
+				setItems(res)
+				setLoading(false)
+			})
+			.catch((e) => {
+				setErr(e)
+				setLoading(false)
+			})
+	}, [listId])
+
+	if (loading) return <p>Loading…</p>
+	if (err) return <p>Error: {err.message}</p>
+
+	// sorts state in place and recalculates on every render
+	const sorted = items.sort((a, b) =>
+		asc ? a.label.localeCompare(b.label) : b.label.localeCompare(a.label),
+	)
+
+	return (
+		<section>
+			<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" />
+			<button onClick={() => setAsc(!asc)}>Sort {asc ? 'A–Z' : 'Z–A'}</button>
+			<ul>
+				{sorted
+					.filter((i) => i.label.toLowerCase().includes(q.trim().toLowerCase()))
+					.map((i) => (
+						<li key={i.id}>{i.label}</li>
+					))}
+			</ul>
+		</section>
+	)
+}
+```
+
+Problems with this version:
+
+- Fetching, filtering, sorting, and rendering are tangled together in one component, so none of them can be reused or tested on their own.
+- Loading and error states are managed by hand with `useState` and `useEffect` instead of `use()`, `<Suspense>`, and an error boundary.
+- The effect has no cleanup. If `listId` changes quickly, a slow earlier response can overwrite a newer one.
+- `items.sort()` mutates state directly, and the sort runs again on every keystroke.
+- `any` types and short names like `q` and `err` hide what the state represents.
 
 Do:
 
@@ -333,78 +405,6 @@ export const DataList: FC<DataListProps> = ({ listId }) => {
 
 export { DataList, type DataListProps } from './DataList'
 ```
-
-Don't:
-
-```tsx
-// DataList.tsx
-
-import { type FC, useEffect, useState } from 'react'
-
-import { fetchListItems } from '@/api/fetchListItems'
-
-/** What a parent passes to `DataList`. */
-export type DataListProps = {
-	/** ID of the list to show. */
-	readonly listId: string
-}
-
-/**
- * Shows a list of items that the user can search and sort.
- *
- * Handles its own loading and error states.
- */
-export const DataList: FC<DataListProps> = ({ listId }) => {
-	const [items, setItems] = useState<any[]>([])
-	const [loading, setLoading] = useState(true)
-	const [err, setErr] = useState<any>(null)
-	const [q, setQ] = useState('')
-	const [asc, setAsc] = useState(true)
-
-	useEffect(() => {
-		setLoading(true)
-		fetchListItems(listId)
-			.then((res) => {
-				setItems(res)
-				setLoading(false)
-			})
-			.catch((e) => {
-				setErr(e)
-				setLoading(false)
-			})
-	}, [listId])
-
-	if (loading) return <p>Loading…</p>
-	if (err) return <p>Error: {err.message}</p>
-
-	// sorts state in place and recalculates on every render
-	const sorted = items.sort((a, b) =>
-		asc ? a.label.localeCompare(b.label) : b.label.localeCompare(a.label),
-	)
-
-	return (
-		<section>
-			<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" />
-			<button onClick={() => setAsc(!asc)}>Sort {asc ? 'A–Z' : 'Z–A'}</button>
-			<ul>
-				{sorted
-					.filter((i) => i.label.toLowerCase().includes(q.trim().toLowerCase()))
-					.map((i) => (
-						<li key={i.id}>{i.label}</li>
-					))}
-			</ul>
-		</section>
-	)
-}
-```
-
-Problems with this version:
-
-- Fetching, filtering, sorting, and rendering are tangled together in one component, so none of them can be reused or tested on their own.
-- Loading and error states are managed by hand with `useState` and `useEffect` instead of `use()`, `<Suspense>`, and an error boundary.
-- The effect has no cleanup. If `listId` changes quickly, a slow earlier response can overwrite a newer one.
-- `items.sort()` mutates state directly, and the sort runs again on every keystroke.
-- `any` types and short names like `q` and `err` hide what the state represents.
 
 ### Error Boundaries
 

@@ -40,6 +40,32 @@ Write docblocks as `/** ... */` comments in [TSDoc](https://tsdoc.org) syntax, d
 - Explain why and when, not how. The code already says how.
 - Update the docblock in the same change as the code. A wrong docblock is worse than none, because people and agents trust it.
 
+Don't:
+
+```ts
+// features/playlists/moveTrack.ts
+
+import type { Playlist } from './Playlist'
+
+/**
+ * Move track.
+ *
+ * @param {Playlist} playlist - the playlist
+ * @param {number} fromIndex - the from index
+ * @param {number} toIndex - the to index
+ * @returns {Playlist} the playlist
+ */
+export const moveTrack = (playlist: Playlist, fromIndex: number, toIndex: number): Playlist => {
+	// ...
+}
+```
+
+Problems with this version:
+
+- The description and the `@param` lines only restate the names, so they tell the reader nothing new.
+- The types are repeated in braces, where they can drift from the real signature.
+- It doesn't say what the function is for, that it returns a new playlist, or that it throws a `RangeError`. A caller finds out about the error at runtime.
+
 Do:
 
 ```ts
@@ -103,29 +129,3 @@ export const moveTrack = (playlist: Playlist, fromIndex: number, toIndex: number
 	}
 }
 ```
-
-Don't:
-
-```ts
-// features/playlists/moveTrack.ts
-
-import type { Playlist } from './Playlist'
-
-/**
- * Move track.
- *
- * @param {Playlist} playlist - the playlist
- * @param {number} fromIndex - the from index
- * @param {number} toIndex - the to index
- * @returns {Playlist} the playlist
- */
-export const moveTrack = (playlist: Playlist, fromIndex: number, toIndex: number): Playlist => {
-	// ...
-}
-```
-
-Problems with this version:
-
-- The description and the `@param` lines only restate the names, so they tell the reader nothing new.
-- The types are repeated in braces, where they can drift from the real signature.
-- It doesn't say what the function is for, that it returns a new playlist, or that it throws a `RangeError`. A caller finds out about the error at runtime.

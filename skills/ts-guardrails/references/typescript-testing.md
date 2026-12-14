@@ -18,6 +18,38 @@ To fake the network, there are two good options:
 - **Mock Service Worker (MSW)** intercepts requests and answers them with route handlers. It works with any test runner, in Node and in the browser, and the same handlers can serve fake data during development. The example in [Testing React Components](react-testing.md#testing-react-components) uses it.
 - **[`vitest-fetch-mock`](https://www.npmjs.com/package/vitest-fetch-mock)** replaces the global `fetch` in Vitest projects, which makes it a good fit for Vite apps. Setup is lighter than MSW's. Reset it after each test so one test's responses can't leak into the next. `mockResponse` answers every request, while `mockIf` fakes only matching requests and lets the rest through to the real network, so prefer `mockResponse` unless you're deliberately letting some requests through.
 
+Don't:
+
+```ts
+// api/fetchListItems.test.ts
+
+import { describe, expect, it, vi } from 'vitest'
+
+import { fetchListItems } from './fetchListItems'
+import { isListItem } from './isListItem'
+
+vi.mock('./isListItem', () => ({
+	isListItem: vi.fn(() => true),
+}))
+
+describe('fetchListItems', () => {
+	it('works', async () => {
+		globalThis.fetch = vi.fn(() => Promise.resolve(new Response('[{}]')))
+
+		await fetchListItems('fruit')
+
+		expect(isListItem).toHaveBeenCalled()
+	})
+})
+```
+
+Problems with this version:
+
+- It mocks `isListItem`, a module the project owns, so the real guard never runs. The test passes with data that should be rejected.
+- It checks that a function was called, not what the caller gets back.
+- It replaces the global `fetch` by hand and never restores it, so the fake leaks into every test that runs after it.
+- The test name "works" describes nothing.
+
 Do:
 
 ```ts
@@ -69,35 +101,3 @@ describe('fetchListItems', () => {
 	})
 })
 ```
-
-Don't:
-
-```ts
-// api/fetchListItems.test.ts
-
-import { describe, expect, it, vi } from 'vitest'
-
-import { fetchListItems } from './fetchListItems'
-import { isListItem } from './isListItem'
-
-vi.mock('./isListItem', () => ({
-	isListItem: vi.fn(() => true),
-}))
-
-describe('fetchListItems', () => {
-	it('works', async () => {
-		globalThis.fetch = vi.fn(() => Promise.resolve(new Response('[{}]')))
-
-		await fetchListItems('fruit')
-
-		expect(isListItem).toHaveBeenCalled()
-	})
-})
-```
-
-Problems with this version:
-
-- It mocks `isListItem`, a module the project owns, so the real guard never runs. The test passes with data that should be rejected.
-- It checks that a function was called, not what the caller gets back.
-- It replaces the global `fetch` by hand and never restores it, so the fake leaks into every test that runs after it.
-- The test name "works" describes nothing.

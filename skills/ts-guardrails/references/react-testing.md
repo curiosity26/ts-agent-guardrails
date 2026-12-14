@@ -15,6 +15,59 @@ These are the React tools and conventions for the practices in [Testing](practic
 - Register `@testing-library/jest-dom` in the test setup file, for readable matchers like `toHaveTextContent` and `toBeDisabled`.
 - Watch for state that outlives a test. In the example below, each test uses its own `listId` so the `getListItems` cache can't leak between them.
 
+Don't:
+
+```tsx
+// features/lists/DataList/useDataList.test.tsx
+
+import { render, renderHook } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+
+import { DataList } from './DataList'
+import { getListItems } from './getListItems'
+import { sortItems, useDataList } from './useDataList'
+
+vi.mock('./getListItems', () => ({
+	getListItems: vi.fn(() => Promise.resolve([])),
+}))
+
+describe('sortItems', () => {
+	it('works', () => {
+		const items = [
+			{ id: '1', label: 'b', pinned: false },
+			{ id: '2', label: 'a', pinned: false },
+		]
+
+		expect(sortItems(items, 'asc')[0]?.label).toBe('a')
+	})
+})
+
+describe('useDataList', () => {
+	it('calls getListItems with the list id', () => {
+		renderHook(() => useDataList('fruit'))
+
+		expect(getListItems).toHaveBeenCalledWith('fruit')
+	})
+})
+
+describe('DataList', () => {
+	it('matches the snapshot', () => {
+		const { container } = render(<DataList listId="fruit" />)
+
+		expect(container).toMatchSnapshot()
+	})
+})
+```
+
+Problems with this version:
+
+- `sortItems` was exported from `useDataList.ts` only so the test could import it.
+- It tests too low. `useDataList` and `getListItems` are internals of `DataList`, so inlining or renaming them breaks the tests even though users see no difference.
+- It mocks a module the project owns, so the real fetching, guarding and error handling never run.
+- It checks that a function was called, not what the user sees.
+- Test names like "works" and "calls getListItems" describe code, not behavior.
+- The snapshot fails on any markup change, so it gets updated without anyone reading it, and it doesn't say what was supposed to be true. Here it only captures the Suspense fallback anyway.
+
 Do:
 
 ```tsx
@@ -94,56 +147,3 @@ describe('DataList', () => {
 	})
 })
 ```
-
-Don't:
-
-```tsx
-// features/lists/DataList/useDataList.test.tsx
-
-import { render, renderHook } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
-
-import { DataList } from './DataList'
-import { getListItems } from './getListItems'
-import { sortItems, useDataList } from './useDataList'
-
-vi.mock('./getListItems', () => ({
-	getListItems: vi.fn(() => Promise.resolve([])),
-}))
-
-describe('sortItems', () => {
-	it('works', () => {
-		const items = [
-			{ id: '1', label: 'b', pinned: false },
-			{ id: '2', label: 'a', pinned: false },
-		]
-
-		expect(sortItems(items, 'asc')[0]?.label).toBe('a')
-	})
-})
-
-describe('useDataList', () => {
-	it('calls getListItems with the list id', () => {
-		renderHook(() => useDataList('fruit'))
-
-		expect(getListItems).toHaveBeenCalledWith('fruit')
-	})
-})
-
-describe('DataList', () => {
-	it('matches the snapshot', () => {
-		const { container } = render(<DataList listId="fruit" />)
-
-		expect(container).toMatchSnapshot()
-	})
-})
-```
-
-Problems with this version:
-
-- `sortItems` was exported from `useDataList.ts` only so the test could import it.
-- It tests too low. `useDataList` and `getListItems` are internals of `DataList`, so inlining or renaming them breaks the tests even though users see no difference.
-- It mocks a module the project owns, so the real fetching, guarding and error handling never run.
-- It checks that a function was called, not what the user sees.
-- Test names like "works" and "calls getListItems" describe code, not behavior.
-- The snapshot fails on any markup change, so it gets updated without anyone reading it, and it doesn't say what was supposed to be true. Here it only captures the Suspense fallback anyway.

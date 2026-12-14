@@ -29,55 +29,6 @@ Components follow the same module rules as any other TypeScript code (see [Modul
 
 In the case of more complex components where there are multiple files in the domain, a folder can group the files together, but the folder name should be the same as the name of the entry component. Child components used only by that component live in its folder too (see [Decomposition](#decomposition)).
 
-Do:
-
-- MyComponent
-  + MyChildComponent.tsx
-  + MyComponent.tsx
-  - index.ts
-
-```tsx
-// MyComponent/MyChildComponent.tsx
-
-import type { FC } from 'react'
-
-/** What a parent passes to `MyChildComponent`. */
-export type MyChildComponentProps = {
-	/** Name to show. */
-	readonly name: string
-}
-
-/** Shows a name. Used only by its parent component. */
-export const MyChildComponent: FC<MyChildComponentProps> = ({ name }) => {
-	return <div>{name}</div>
-}
-```
-
-```tsx
-// MyComponent/MyComponent.tsx
-
-import type { FC } from 'react'
-
-import { MyChildComponent } from './MyChildComponent'
-
-/** What a parent passes to `MyComponent`. */
-export type MyComponentProps = {
-	/** Name to show. */
-	readonly name: string
-}
-
-/** Shows a name. */
-export const MyComponent: FC<MyComponentProps> = ({ name }) => {
-	return <MyChildComponent name={name} />
-}
-```
-
-```ts
-// MyComponent/index.ts
-
-export { MyComponent, type MyComponentProps } from './MyComponent'
-```
-
 Don't:
 
 - MyComponent
@@ -131,20 +82,36 @@ Problems with this version:
 
 - The entry component is named `MyBadComponent`, but the folder is `MyComponent`. Imports from the folder no longer match what they return.
 
-## Function Components
-
-Modern React prefers function components over class components. There's no rule that states we can't use class components, but there should be strong justification that proves a class component is the better solution.
-
-Arrow functions are also preferred over traditional functions (see [Functions](type-safety.md#functions) for the exceptions). When using arrow functions for components, they should be typed using the `FC` type from the `react` library. `FC` is a type, so import it with `import type` (see [Imports](modules.md#imports)). If the component takes props, a well defined prop type should accompany the component, reusing the same name as the component the props are used for, appending `Props` to the end of the type's name.
-
-Every prop is marked `readonly`. Props are inputs owned by the parent, and a component should never mutate them.
-
 Do:
 
+- MyComponent
+  + MyChildComponent.tsx
+  + MyComponent.tsx
+  - index.ts
+
 ```tsx
-// MyComponent.tsx
+// MyComponent/MyChildComponent.tsx
 
 import type { FC } from 'react'
+
+/** What a parent passes to `MyChildComponent`. */
+export type MyChildComponentProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. Used only by its parent component. */
+export const MyChildComponent: FC<MyChildComponentProps> = ({ name }) => {
+	return <div>{name}</div>
+}
+```
+
+```tsx
+// MyComponent/MyComponent.tsx
+
+import type { FC } from 'react'
+
+import { MyChildComponent } from './MyChildComponent'
 
 /** What a parent passes to `MyComponent`. */
 export type MyComponentProps = {
@@ -154,9 +121,23 @@ export type MyComponentProps = {
 
 /** Shows a name. */
 export const MyComponent: FC<MyComponentProps> = ({ name }) => {
-	return <div>{name}</div>
+	return <MyChildComponent name={name} />
 }
 ```
+
+```ts
+// MyComponent/index.ts
+
+export { MyComponent, type MyComponentProps } from './MyComponent'
+```
+
+## Function Components
+
+Modern React prefers function components over class components. There's no rule that states we can't use class components, but there should be strong justification that proves a class component is the better solution.
+
+Arrow functions are also preferred over traditional functions (see [Functions](type-safety.md#functions) for the exceptions). When using arrow functions for components, they should be typed using the `FC` type from the `react` library. `FC` is a type, so import it with `import type` (see [Imports](modules.md#imports)). If the component takes props, a well defined prop type should accompany the component, reusing the same name as the component the props are used for, appending `Props` to the end of the type's name.
+
+Every prop is marked `readonly`. Props are inputs owned by the parent, and a component should never mutate them.
 
 Don't:
 
@@ -246,6 +227,25 @@ Problems with this version:
 
 - The prop isn't marked `readonly`.
 
+Do:
+
+```tsx
+// MyComponent.tsx
+
+import type { FC } from 'react'
+
+/** What a parent passes to `MyComponent`. */
+export type MyComponentProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. */
+export const MyComponent: FC<MyComponentProps> = ({ name }) => {
+	return <div>{name}</div>
+}
+```
+
 ### Generic Components
 
 `FC<Props>` can't express a generic component, because the type parameter has to belong to the function itself. Generic components are the one exception to the `FC` rule: write them as a generic arrow function with typed props and a `ReactNode` return type. The trailing comma in `<T,>` keeps the `.tsx` parser from reading it as JSX.
@@ -290,6 +290,39 @@ export const ItemList = <T,>({ items, getKey, renderItem }: ItemListProps<T>): R
 - **A child component used by one parent lives in that parent's folder.** If the child has files of its own, it gets its own folder inside the parent's folder. A component used more widely moves up only as far as it needs to: one shared within an area of the app stays in that area, and common components used across the app go in a top-level folder like `components/` (see [Layout Additions for React](#layout-additions-for-react)).
 - **A named region of JSX becomes a named component.** If you'd describe part of a component's JSX by name, like "the title bar", "the footer" or "the toolbar", or you're tempted to label it with a comment, extract it into a component with that name.
 - **Each component calls the hooks whose results it uses.** A parent doesn't call a hook just to pass its result down as props. This works because shared state lives in a provider or store (see [State Placement](react-state-and-hooks.md#state-placement)), so every component that calls the hook gets the same state. If two siblings need the same local state, move that state into a provider instead of calling the hook in their parent. Passing a plain value a child needs, like a `listId`, is still fine. A value that changes often should never pass through a component that doesn't draw it (see [Subscribe Where It's Drawn](react-rendering.md#subscribe-where-its-drawn)).
+
+Don't:
+
+```tsx
+// features/recorder/RecorderScreen.tsx
+
+import type { FC } from 'react'
+
+import { RecordButton } from '@/features/recorder/RecordButton'
+import { useRecorder } from '@/features/recorder/useRecorder'
+
+/** The recorder's screen: its title bar and the record button. */
+export const RecorderScreen: FC = () => {
+	const recorder = useRecorder()
+
+	return (
+		<main>
+			{/* Title bar */}
+			<header>
+				<h1>Recorder</h1>
+				{recorder.isRecording ? <span>Recording</span> : null}
+			</header>
+			<RecordButton recorder={recorder} />
+		</main>
+	)
+}
+```
+
+Problems with this version:
+
+- `RecordButton` is only used here, but it sits at the feature level instead of in `RecorderScreen`'s folder.
+- The title bar is a named region of JSX, labeled with a comment, instead of a `RecorderTitleBar` component.
+- `RecorderScreen` calls `useRecorder` only to pass the result to `RecordButton` as a prop. `RecordButton` should call the hook itself.
 
 Do:
 
@@ -337,39 +370,6 @@ export const RecordButton: FC = () => {
 }
 ```
 
-Don't:
-
-```tsx
-// features/recorder/RecorderScreen.tsx
-
-import type { FC } from 'react'
-
-import { RecordButton } from '@/features/recorder/RecordButton'
-import { useRecorder } from '@/features/recorder/useRecorder'
-
-/** The recorder's screen: its title bar and the record button. */
-export const RecorderScreen: FC = () => {
-	const recorder = useRecorder()
-
-	return (
-		<main>
-			{/* Title bar */}
-			<header>
-				<h1>Recorder</h1>
-				{recorder.isRecording ? <span>Recording</span> : null}
-			</header>
-			<RecordButton recorder={recorder} />
-		</main>
-	)
-}
-```
-
-Problems with this version:
-
-- `RecordButton` is only used here, but it sits at the feature level instead of in `RecorderScreen`'s folder.
-- The title bar is a named region of JSX, labeled with a comment, instead of a `RecorderTitleBar` component.
-- `RecorderScreen` calls `useRecorder` only to pass the result to `RecordButton` as a prop. `RecordButton` should call the hook itself.
-
 ## Composition
 
 A component can get its content in two ways. Its props can describe the content, with flags and data that the component turns into elements. Or the caller can pass the elements in. The second way is composition, and it's the default for shared components, because each caller arranges the content it needs without the component having to know about it.
@@ -390,6 +390,80 @@ How to compose:
 - **Pass a function only when the content needs data the component owns**, as `renderItem` does in [Generic Components](#generic-components). Otherwise pass an element.
 
 Composition doesn't reduce rendering on its own. A part that receives `children` doesn't re-render them when its own state changes, but the parts' shared context still follows [Contexts and Stores](react-rendering.md#contexts-and-stores), and a caller that builds the parts from a value that changes re-renders all of them (see [Subscribe Where It's Drawn](react-rendering.md#subscribe-where-its-drawn)).
+
+Don't:
+
+```tsx
+// components/Panel.tsx
+
+import { type FC, type ReactNode, useState } from 'react'
+
+/** What a parent passes to `Panel`. */
+export type PanelProps = {
+	/** The panel's heading. */
+	readonly title: string
+	/** The panel's main content. */
+	readonly children: ReactNode
+	/** Whether the user can collapse the body. */
+	readonly isCollapsible?: boolean
+	/** Whether to show a close button in the header. */
+	readonly showCloseButton?: boolean
+	/** Called when the user presses the close button. */
+	readonly onClose?: () => void
+	/** Label for an extra button in the header. */
+	readonly headerActionLabel?: string
+	/** Called when the user presses the extra button. */
+	readonly onHeaderAction?: () => void
+	/** Text for a footer under the body. */
+	readonly footerText?: string
+}
+
+/** A titled box, with an optional collapse button, close button, header action and footer. */
+export const Panel: FC<PanelProps> = ({
+	title,
+	children,
+	isCollapsible = false,
+	showCloseButton = false,
+	onClose,
+	headerActionLabel,
+	onHeaderAction,
+	footerText,
+}) => {
+	const [isOpen, setIsOpen] = useState(true)
+
+	return (
+		<section>
+			<header>
+				<h2>{title}</h2>
+				{headerActionLabel ? (
+					<button type="button" onClick={onHeaderAction}>
+						{headerActionLabel}
+					</button>
+				) : null}
+				{isCollapsible ? (
+					<button type="button" onClick={() => setIsOpen(!isOpen)}>
+						{isOpen ? 'Collapse' : 'Expand'}
+					</button>
+				) : null}
+				{showCloseButton ? (
+					<button type="button" onClick={onClose}>
+						Close
+					</button>
+				) : null}
+			</header>
+			{isOpen ? <div>{children}</div> : null}
+			{footerText ? <footer>{footerText}</footer> : null}
+		</section>
+	)
+}
+```
+
+Problems with this version:
+
+- Six of the eight props exist only to show or fill in a region. Each new caller with a new need adds another prop, and another branch in `Panel`.
+- Props that only work together aren't tied together. `showCloseButton` without `onClose` type-checks, and renders a button that does nothing.
+- A caller can't change the order of the header's buttons, or put anything else in the header, without a change to the shared component.
+- The body is removed from the tree when the panel collapses, so anything the user typed in it is lost (see [Tree Shape](react-rendering.md#tree-shape)).
 
 Do:
 
@@ -586,77 +660,3 @@ export const ShippingPanel: FC<ShippingPanelProps> = ({ onClose }) => {
 ```
 
 The close button is the caller's own. `Panel` didn't have to change to allow it.
-
-Don't:
-
-```tsx
-// components/Panel.tsx
-
-import { type FC, type ReactNode, useState } from 'react'
-
-/** What a parent passes to `Panel`. */
-export type PanelProps = {
-	/** The panel's heading. */
-	readonly title: string
-	/** The panel's main content. */
-	readonly children: ReactNode
-	/** Whether the user can collapse the body. */
-	readonly isCollapsible?: boolean
-	/** Whether to show a close button in the header. */
-	readonly showCloseButton?: boolean
-	/** Called when the user presses the close button. */
-	readonly onClose?: () => void
-	/** Label for an extra button in the header. */
-	readonly headerActionLabel?: string
-	/** Called when the user presses the extra button. */
-	readonly onHeaderAction?: () => void
-	/** Text for a footer under the body. */
-	readonly footerText?: string
-}
-
-/** A titled box, with an optional collapse button, close button, header action and footer. */
-export const Panel: FC<PanelProps> = ({
-	title,
-	children,
-	isCollapsible = false,
-	showCloseButton = false,
-	onClose,
-	headerActionLabel,
-	onHeaderAction,
-	footerText,
-}) => {
-	const [isOpen, setIsOpen] = useState(true)
-
-	return (
-		<section>
-			<header>
-				<h2>{title}</h2>
-				{headerActionLabel ? (
-					<button type="button" onClick={onHeaderAction}>
-						{headerActionLabel}
-					</button>
-				) : null}
-				{isCollapsible ? (
-					<button type="button" onClick={() => setIsOpen(!isOpen)}>
-						{isOpen ? 'Collapse' : 'Expand'}
-					</button>
-				) : null}
-				{showCloseButton ? (
-					<button type="button" onClick={onClose}>
-						Close
-					</button>
-				) : null}
-			</header>
-			{isOpen ? <div>{children}</div> : null}
-			{footerText ? <footer>{footerText}</footer> : null}
-		</section>
-	)
-}
-```
-
-Problems with this version:
-
-- Six of the eight props exist only to show or fill in a region. Each new caller with a new need adds another prop, and another branch in `Panel`.
-- Props that only work together aren't tied together. `showCloseButton` without `onClose` type-checks, and renders a button that does nothing.
-- A caller can't change the order of the header's buttons, or put anything else in the header, without a change to the shared component.
-- The body is removed from the tree when the panel collapses, so anything the user typed in it is lost (see [Tree Shape](react-rendering.md#tree-shape)).

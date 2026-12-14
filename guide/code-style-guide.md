@@ -174,6 +174,21 @@ Options that describe where the code runs are the project's own choice, and this
 
 NEVER use `any`. It turns off type checking for the value and everything it touches. When a type is truly unknown, such as parsed JSON, an error in a `catch` block, or a third-party callback, use `unknown` and narrow it before use.
 
+Don't:
+
+```ts
+// shared/getErrorMessage.ts
+
+/** Turns anything that was thrown into a message that can be shown or logged. */
+export const getErrorMessage = (error: any): string => {
+	return error.message
+}
+```
+
+Problems with this version:
+
+- `error.message` compiles for any value, so a thrown string or `null` returns `undefined` or crashes at runtime.
+
 Do:
 
 ```ts
@@ -192,21 +207,6 @@ export const getErrorMessage = (error: unknown): string => {
 	return String(error)
 }
 ```
-
-Don't:
-
-```ts
-// shared/getErrorMessage.ts
-
-/** Turns anything that was thrown into a message that can be shown or logged. */
-export const getErrorMessage = (error: any): string => {
-	return error.message
-}
-```
-
-Problems with this version:
-
-- `error.message` compiles for any value, so a thrown string or `null` returns `undefined` or crashes at runtime.
 
 ### Type Guards and Narrowing
 
@@ -251,6 +251,30 @@ it('throws on a save state it does not know', () => {
 
 When a library's types are wrong, fix them at one place: wrap the call in a small typed function with a guard, or correct the types with a declaration file. Don't scatter assertions through the code that uses it.
 
+Don't:
+
+```ts
+// features/editor/getFirstTrackTitle.ts
+
+import type { Track } from './types'
+
+/**
+ * Returns the title of the first track that has one, for the editor's header.
+ *
+ * @returns The title, or "Untitled" when no track has a title.
+ */
+export const getFirstTrackTitle = (tracks: readonly Track[]): string => {
+	const titles = tracks.map((track) => track.title).filter(Boolean) as string[]
+
+	return titles[0]!
+}
+```
+
+Problems with this version:
+
+- `as string[]` claims the filter removed `null`, instead of letting a type guard prove it.
+- `titles[0]!` asserts the list isn't empty. An empty list returns `undefined` from a function typed to return `string`.
+
 Do:
 
 ```ts
@@ -292,30 +316,6 @@ When you supply a default, choose the operator by what counts as missing:
 
 Never use `||` for a number or a boolean.
 
-Don't:
-
-```ts
-// features/editor/getFirstTrackTitle.ts
-
-import type { Track } from './types'
-
-/**
- * Returns the title of the first track that has one, for the editor's header.
- *
- * @returns The title, or "Untitled" when no track has a title.
- */
-export const getFirstTrackTitle = (tracks: readonly Track[]): string => {
-	const titles = tracks.map((track) => track.title).filter(Boolean) as string[]
-
-	return titles[0]!
-}
-```
-
-Problems with this version:
-
-- `as string[]` claims the filter removed `null`, instead of letting a type guard prove it.
-- `titles[0]!` asserts the list isn't empty. An empty list returns `undefined` from a function typed to return `string`.
-
 ### Data Boundaries
 
 A boundary is anywhere data enters the app from code TypeScript can't see: a server API, a native bridge, storage, a message from another window. TypeScript's types say nothing about that data until it's checked.
@@ -325,6 +325,32 @@ A boundary is anywhere data enters the app from code TypeScript can't see: a ser
 - **A guard that misses a field must fail to compile.** A guard written as a list of hand-written `typeof` checks keeps compiling when a field is added to the type. Describe the fields in an object that `satisfies` a type derived from the generated one, as in the example below, so a missing or changed field is a compile error. For nested or deeply shaped data, generate the guards along with the types, for example as a schema.
 - **`unknown` is only a guard's input.** It appears as a guard's parameter, as a caught error, or briefly as the raw value on its way into a guard. Never read properties off an `unknown` value outside a guard.
 - **CI fails when generated types are stale.** A CI job regenerates them and fails if the result differs from what's committed.
+
+Don't:
+
+```ts
+// api/fetchListItems.ts
+
+/** One item in a list. Written by hand to match the server's `ListItem`. */
+export type ListItem = {
+	id: string
+	label: string
+}
+
+/** Loads the items of one list from the server. */
+export const fetchListItems = async (listId: string): Promise<ListItem[]> => {
+	const response = await fetch(`/api/lists/${listId}/items`)
+	const data = await response.json()
+
+	return data as ListItem[]
+}
+```
+
+Problems with this version:
+
+- `ListItem` is a hand-written copy of a type the server owns. When the server changes it, nothing tells the client.
+- `response.json()` returns `any`, and `as ListItem[]` claims a shape that was never checked. A bad response fails later, far from the cause.
+- A failed response is never checked, so an error body is returned as if it were a list.
 
 Do:
 
@@ -423,32 +449,6 @@ export const fetchListItems = async (listId: string): Promise<readonly ListItem[
 }
 ```
 
-Don't:
-
-```ts
-// api/fetchListItems.ts
-
-/** One item in a list. Written by hand to match the server's `ListItem`. */
-export type ListItem = {
-	id: string
-	label: string
-}
-
-/** Loads the items of one list from the server. */
-export const fetchListItems = async (listId: string): Promise<ListItem[]> => {
-	const response = await fetch(`/api/lists/${listId}/items`)
-	const data = await response.json()
-
-	return data as ListItem[]
-}
-```
-
-Problems with this version:
-
-- `ListItem` is a hand-written copy of a type the server owns. When the server changes it, nothing tells the client.
-- `response.json()` returns `any`, and `as ListItem[]` claims a shape that was never checked. A bad response fails later, far from the cause.
-- A failed response is never checked, so an error body is returned as if it were a list.
-
 ### Immutability
 
 Prefer immutable data wherever possible:
@@ -457,26 +457,6 @@ Prefer immutable data wherever possible:
 - Mark object properties `readonly` and arrays `readonly T[]`, in props, function parameters, and return types.
 - Use `as const` for fixed values like lookup tables and option lists.
 - Create new objects and arrays instead of changing existing ones: spread to update, and use the non-mutating array methods `toSorted`, `toReversed`, `toSpliced`, and `with` instead of `sort`, `reverse`, `splice`, and index assignment. Where the project's runtime doesn't have those methods, copy the array first: `[...items].sort()`.
-
-Do:
-
-```ts
-// features/settings/addTag.ts
-
-import type { Settings } from './types'
-
-/**
- * Adds a tag to the settings and keeps the tags sorted.
- *
- * @returns New settings. The settings passed in aren't changed.
- */
-export const addTag = (settings: Settings, tag: string): Settings => {
-	return {
-		...settings,
-		tags: [...settings.tags, tag].toSorted(),
-	}
-}
-```
 
 Don't:
 
@@ -499,9 +479,47 @@ Problems with this version:
 - Changes the caller's object in place, so any other code holding `settings` sees it change underneath it. Code that detects changes by comparing references, as React does, misses the update.
 - Only compiles because `Settings` doesn't mark `tags` as `readonly string[]`.
 
+Do:
+
+```ts
+// features/settings/addTag.ts
+
+import type { Settings } from './types'
+
+/**
+ * Adds a tag to the settings and keeps the tags sorted.
+ *
+ * @returns New settings. The settings passed in aren't changed.
+ */
+export const addTag = (settings: Settings, tag: string): Settings => {
+	return {
+		...settings,
+		tags: [...settings.tags, tag].toSorted(),
+	}
+}
+```
+
 ### Enums
 
 Don't use `enum`. Enums are one of the few TypeScript features that generate runtime code, so they don't work with `erasableSyntaxOnly` or type stripping. Numeric enums also accept numbers that aren't members, and string enums won't accept the matching string literal. Use an `as const` object and derive a union type from it instead. When no runtime object is needed, a plain union type is enough.
+
+Don't:
+
+```ts
+// features/lists/ListStatus.ts
+
+/** The states a list can be in. */
+export enum ListStatus {
+	Draft = 'draft',
+	Published = 'published',
+	Archived = 'archived',
+}
+```
+
+Problems with this version:
+
+- Generates a runtime object, so it fails under `erasableSyntaxOnly` and type stripping.
+- `setStatus('published')` is a type error, even though the value is identical.
 
 Do:
 
@@ -528,27 +546,28 @@ setStatus(ListStatus.Published)
 setStatus('published')
 ```
 
+### Discriminated Unions
+
+Model state that can be in one of several shapes as a union with a shared literal property, usually `status` or `type`. Each member carries only the data that exists in that state. Separate boolean flags and optional fields allow combinations that can't happen, like saving and failed at once.
+
 Don't:
 
 ```ts
-// features/lists/ListStatus.ts
+// features/editor/SaveState.ts
 
-/** The states a list can be in. */
-export enum ListStatus {
-	Draft = 'draft',
-	Published = 'published',
-	Archived = 'archived',
+/** Where a document is in the process of being saved. */
+export type SaveState = {
+	readonly isSaving: boolean
+	readonly isSaved: boolean
+	readonly savedAt?: Date
+	readonly error?: Error
 }
 ```
 
 Problems with this version:
 
-- Generates a runtime object, so it fails under `erasableSyntaxOnly` and type stripping.
-- `setStatus('published')` is a type error, even though the value is identical.
-
-### Discriminated Unions
-
-Model state that can be in one of several shapes as a union with a shared literal property, usually `status` or `type`. Each member carries only the data that exists in that state. Separate boolean flags and optional fields allow combinations that can't happen, like saving and failed at once.
+- Allows impossible states, like `isSaving` and `isSaved` both `true`, or an `error` alongside `isSaved`.
+- `savedAt` and `error` are optional everywhere, so every use needs a check even when the state guarantees the value.
 
 Do:
 
@@ -571,30 +590,41 @@ export type SaveState =
 	| { readonly status: 'failed'; readonly error: Error }
 ```
 
-Don't:
-
-```ts
-// features/editor/SaveState.ts
-
-/** Where a document is in the process of being saved. */
-export type SaveState = {
-	readonly isSaving: boolean
-	readonly isSaved: boolean
-	readonly savedAt?: Date
-	readonly error?: Error
-}
-```
-
-Problems with this version:
-
-- Allows impossible states, like `isSaving` and `isSaved` both `true`, or an `error` alongside `isSaved`.
-- `savedAt` and `error` are optional everywhere, so every use needs a check even when the state guarantees the value.
-
 ### Exhaustive Switch Statements
 
 Every `switch` on a union type handles every member, and ends with a `default` case that calls `assertNever`. Inside `default`, TypeScript has narrowed the value to `never` if every member was handled. If a member is missing, or one is added to the union later, the value is no longer `never` and the call becomes a compile error at that `switch`. If an unexpected value gets past the types at runtime, for example from an API response, `assertNever` throws instead of letting the `switch` fall through silently.
 
 In projects that lint with `typescript-eslint`, its `switch-exhaustiveness-check` rule reports the same missing cases, so the editor flags them before the compiler runs.
+
+Don't:
+
+```ts
+// features/editor/getSaveMessage.ts
+
+import type { SaveState } from './SaveState'
+
+/**
+ * Describes a save state in words, for the status line under the editor.
+ *
+ * @returns The message to show. Empty when there's nothing to report.
+ */
+export const getSaveMessage = (state: SaveState): string => {
+	switch (state.status) {
+		case 'saving':
+			return 'Saving…'
+		case 'saved':
+			return `Saved at ${state.savedAt.toLocaleTimeString()}`
+		case 'failed':
+			return `Couldn't save: ${state.error.message}`
+		default:
+			return ''
+	}
+}
+```
+
+Problems with this version:
+
+- The `default` case quietly handles `'idle'` and any member added in the future. A new state shows an empty message instead of causing a compile error.
 
 Do:
 
@@ -645,36 +675,6 @@ export const getSaveMessage = (state: SaveState): string => {
 
 If a `'retrying'` member is later added to `SaveState`, `assertNever(state)` fails to compile with `Argument of type '{ readonly status: "retrying" }' is not assignable to parameter of type 'never'`, pointing straight at the `switch` that needs a new case.
 
-Don't:
-
-```ts
-// features/editor/getSaveMessage.ts
-
-import type { SaveState } from './SaveState'
-
-/**
- * Describes a save state in words, for the status line under the editor.
- *
- * @returns The message to show. Empty when there's nothing to report.
- */
-export const getSaveMessage = (state: SaveState): string => {
-	switch (state.status) {
-		case 'saving':
-			return 'Saving…'
-		case 'saved':
-			return `Saved at ${state.savedAt.toLocaleTimeString()}`
-		case 'failed':
-			return `Couldn't save: ${state.error.message}`
-		default:
-			return ''
-	}
-}
-```
-
-Problems with this version:
-
-- The `default` case quietly handles `'idle'` and any member added in the future. A new state shows an empty message instead of causing a compile error.
-
 ### Types over Interfaces
 
 Use `type` for all type definitions. Types cover everything interfaces can do in this codebase, as well as unions and mapped types, which interfaces can't express. Interfaces also merge silently when two declarations share a name, which can change a type from far away.
@@ -695,6 +695,29 @@ A receiver says "I accept this", and a giver says "I return this". TypeScript co
 - Declare a receiver's type next to the code that needs it, even when it matches a giver's type today. The two types have different jobs, and they may diverge. A giver may return more than a receiver wants to take.
 - When a receiver forwards a value to a child, compose the child's need with what the receiver adds, using an intersection. A dependency on the child's type is real, because the value passes through.
 - Share concept types freely. Keep a concept type in its own file when more than one function or component uses it.
+
+Don't:
+
+```ts
+import type { UseDropdownResult } from './useDropdown'
+
+export type TriggerButtonProps = {
+  triggerProps: UseDropdownResult['triggerProps']
+}
+```
+
+Problems with this version:
+
+- `TriggerButton` and `useDropdown` now share one type. Reshape `triggerProps` in the hook and the error appears inside `TriggerButton`, far from the call that passes it.
+- Nothing records what `TriggerButton` needs from the hook. Reading its props says only "whatever the hook returns".
+- The receiver can't take less than the giver returns, or a value from anywhere else, without changing the hook's type.
+
+Exceptions:
+
+- A hook and the context it reads share a domain, so the hook may alias the context's type: `type UseThingResult = ThingContextValue`. The context owns the type and the hook returns it.
+- A large configuration value that the receiver defines and callers build elsewhere, such as an array of table column definitions, is a concept type, because callers need a name for it.
+- Tests use the types the code already defines. A test that fakes a giver, or captures a real one, types it as the giver. A wrapper component a test writes takes the receiver's type for what it passes on, and has its own props type.
+- A type from another library that names a concept beats one rebuilt from a hook's return: `TFunction` from i18next, not `ReturnType<typeof useTranslation>['t']`.
 
 Do:
 
@@ -720,29 +743,6 @@ export type TriggerButtonProps = {
 }
 ```
 
-Don't:
-
-```ts
-import type { UseDropdownResult } from './useDropdown'
-
-export type TriggerButtonProps = {
-  triggerProps: UseDropdownResult['triggerProps']
-}
-```
-
-Problems with this version:
-
-- `TriggerButton` and `useDropdown` now share one type. Reshape `triggerProps` in the hook and the error appears inside `TriggerButton`, far from the call that passes it.
-- Nothing records what `TriggerButton` needs from the hook. Reading its props says only "whatever the hook returns".
-- The receiver can't take less than the giver returns, or a value from anywhere else, without changing the hook's type.
-
-Exceptions:
-
-- A hook and the context it reads share a domain, so the hook may alias the context's type: `type UseThingResult = ThingContextValue`. The context owns the type and the hook returns it.
-- A large configuration value that the receiver defines and callers build elsewhere, such as an array of table column definitions, is a concept type, because callers need a name for it.
-- Tests use the types the code already defines. A test that fakes a giver, or captures a real one, types it as the giver. A wrapper component a test writes takes the receiver's type for what it passes on, and has its own props type.
-- A type from another library that names a concept beats one rebuilt from a hook's return: `TFunction` from i18next, not `ReturnType<typeof useTranslation>['t']`.
-
 ### Functions
 
 Arrow functions are the default, for components and everything else. Arrow functions support generics, so generics alone aren't a reason to switch. In `.tsx` files, write the type parameter as `<T,>` so it isn't read as JSX (see [Generic Components](#generic-components)).
@@ -751,6 +751,27 @@ Use a traditional `function` declaration when an arrow function can't express th
 
 - **Overloads.** Overload signatures are declared as a list of `function` signatures above one implementation.
 - **Assertion functions.** A function returning `asserts value is T` must have an explicitly typed name to be called. A `function` declaration has one automatically, while an arrow function needs a separate type annotation on its variable.
+
+Don't:
+
+```ts
+// shared/formatDate.ts
+
+/**
+ * Formats a date for display, in the user's locale.
+ *
+ * @returns The formatted date, or `null` when there is no date.
+ */
+export const formatDate = (value: Date | null): string | null => {
+	return value === null ? null : value.toLocaleDateString()
+}
+
+const label = formatDate(new Date())!.toUpperCase()
+```
+
+Problems with this version:
+
+- Without overloads, passing a `Date` still returns `string | null`, so callers need a `!` or an extra check for a value that can't be `null`.
 
 Do:
 
@@ -789,27 +810,6 @@ export function assertIsListItem(value: unknown): asserts value is ListItem {
 }
 ```
 
-Don't:
-
-```ts
-// shared/formatDate.ts
-
-/**
- * Formats a date for display, in the user's locale.
- *
- * @returns The formatted date, or `null` when there is no date.
- */
-export const formatDate = (value: Date | null): string | null => {
-	return value === null ? null : value.toLocaleDateString()
-}
-
-const label = formatDate(new Date())!.toUpperCase()
-```
-
-Problems with this version:
-
-- Without overloads, passing a `Date` still returns `string | null`, so callers need a `!` or an extra check for a value that can't be `null`.
-
 ### Documentation
 
 Types say what shape a value has. They can't say what it's for, when to use it, or what goes wrong. Docblocks carry that context. Editors and AI agents show a docblock wherever the function or type is used, so the context is there at the moment someone is about to use it wrongly.
@@ -847,6 +847,32 @@ Write docblocks as `/** ... */` comments in [TSDoc](https://tsdoc.org) syntax, d
 - Don't repeat types. TypeScript already has them, and a copy in a comment goes stale. Write `@param fromIndex - Current position`, never `@param {number} fromIndex`.
 - Explain why and when, not how. The code already says how.
 - Update the docblock in the same change as the code. A wrong docblock is worse than none, because people and agents trust it.
+
+Don't:
+
+```ts
+// features/playlists/moveTrack.ts
+
+import type { Playlist } from './Playlist'
+
+/**
+ * Move track.
+ *
+ * @param {Playlist} playlist - the playlist
+ * @param {number} fromIndex - the from index
+ * @param {number} toIndex - the to index
+ * @returns {Playlist} the playlist
+ */
+export const moveTrack = (playlist: Playlist, fromIndex: number, toIndex: number): Playlist => {
+	// ...
+}
+```
+
+Problems with this version:
+
+- The description and the `@param` lines only restate the names, so they tell the reader nothing new.
+- The types are repeated in braces, where they can drift from the real signature.
+- It doesn't say what the function is for, that it returns a new playlist, or that it throws a `RangeError`. A caller finds out about the error at runtime.
 
 Do:
 
@@ -912,32 +938,6 @@ export const moveTrack = (playlist: Playlist, fromIndex: number, toIndex: number
 }
 ```
 
-Don't:
-
-```ts
-// features/playlists/moveTrack.ts
-
-import type { Playlist } from './Playlist'
-
-/**
- * Move track.
- *
- * @param {Playlist} playlist - the playlist
- * @param {number} fromIndex - the from index
- * @param {number} toIndex - the to index
- * @returns {Playlist} the playlist
- */
-export const moveTrack = (playlist: Playlist, fromIndex: number, toIndex: number): Playlist => {
-	// ...
-}
-```
-
-Problems with this version:
-
-- The description and the `@param` lines only restate the names, so they tell the reader nothing new.
-- The types are repeated in braces, where they can drift from the real signature.
-- It doesn't say what the function is for, that it returns a new playlist, or that it throws a `RangeError`. A caller finds out about the error at runtime.
-
 ### Suggested Layout
 
 For projects where the framework doesn't decide the [project layout](#project-layout), organizing by feature works well. Everything one feature needs (its data access, logic and user interface) lives together, so a change to the feature stays in one folder. The examples in this guide use this layout, with the `@/` import alias pointing at `src`.
@@ -978,28 +978,6 @@ Exceptions:
 
 Exclude generated and tool-dictated files from the matching lint rules in the lint config, so the exceptions are explicit in one place rather than scattered as disable comments.
 
-Do:
-
-```ts
-// shared/formatTrackLength.ts
-
-const padTwoDigits = (value: number): string => {
-	return String(value).padStart(2, '0')
-}
-
-/**
- * Formats a track's length as minutes and seconds, like `3:07`.
- *
- * @param totalSeconds - Length in whole seconds. Must not be negative.
- */
-export const formatTrackLength = (totalSeconds: number): string => {
-	const minutes = Math.floor(totalSeconds / 60)
-	const seconds = totalSeconds % 60
-
-	return `${minutes}:${padTwoDigits(seconds)}`
-}
-```
-
 Don't:
 
 ```ts
@@ -1030,6 +1008,28 @@ Problems with this version:
 - Exports a helper alongside the function. If other files need `padTwoDigits`, it belongs in its own file.
 - Uses a default export, so every importing file can give the function a different name, and renaming it doesn't update them.
 
+Do:
+
+```ts
+// shared/formatTrackLength.ts
+
+const padTwoDigits = (value: number): string => {
+	return String(value).padStart(2, '0')
+}
+
+/**
+ * Formats a track's length as minutes and seconds, like `3:07`.
+ *
+ * @param totalSeconds - Length in whole seconds. Must not be negative.
+ */
+export const formatTrackLength = (totalSeconds: number): string => {
+	const minutes = Math.floor(totalSeconds / 60)
+	const seconds = totalSeconds % 60
+
+	return `${minutes}:${padTwoDigits(seconds)}`
+}
+```
+
 #### Imports
 
 - Group imports in this order, with a blank line between groups: packages, then `@/` project imports, then relative imports from the same folder.
@@ -1038,19 +1038,6 @@ Problems with this version:
 - Leave off file extensions: `'./toCsvRow'`, not `'./toCsvRow.ts'`. The exception is a project that runs its TypeScript files directly through Node's type stripping, where relative imports need the `.ts` extension. Then use the extension everywhere.
 - Import types with `import type`, or mark them inline with `type` when mixed with values.
 - Don't create import cycles, type-only imports included. `import type` is erased at runtime, so lint rules such as `import/no-cycle` skip it, but the two files are still tied together: neither can change without the other. A common cycle is a context file that imports its value type from the hook that imports the context. The context owns its value type and the hook imports it. When two files need one type, give it its own file, so neither imports the other for it. Check for cycles with a script that follows type imports too.
-
-Do:
-
-```ts
-// features/lists/exportList.ts
-
-import { type PathLike, writeFileSync } from 'node:fs'
-
-import type { ListItem } from '@/api/generated/ListItem'
-import { formatDate } from '@/shared/formatDate'
-
-import { toCsvRow } from './toCsvRow'
-```
 
 Don't:
 
@@ -1069,6 +1056,19 @@ Problems with this version:
 - A file in the same folder is imported with `@/`, while a file outside the folder is reached with `../`.
 - An import includes the file extension.
 - `PathLike` is a type, but it's imported as a value, which fails when `verbatimModuleSyntax` is enabled.
+
+Do:
+
+```ts
+// features/lists/exportList.ts
+
+import { type PathLike, writeFileSync } from 'node:fs'
+
+import type { ListItem } from '@/api/generated/ListItem'
+import { formatDate } from '@/shared/formatDate'
+
+import { toCsvRow } from './toCsvRow'
+```
 
 #### File Names
 
@@ -1091,6 +1091,38 @@ To fake the network, there are two good options:
 
 - **Mock Service Worker (MSW)** intercepts requests and answers them with route handlers. It works with any test runner, in Node and in the browser, and the same handlers can serve fake data during development. The example in [Testing React Components](#testing-react-components) uses it.
 - **[`vitest-fetch-mock`](https://www.npmjs.com/package/vitest-fetch-mock)** replaces the global `fetch` in Vitest projects, which makes it a good fit for Vite apps. Setup is lighter than MSW's. Reset it after each test so one test's responses can't leak into the next. `mockResponse` answers every request, while `mockIf` fakes only matching requests and lets the rest through to the real network, so prefer `mockResponse` unless you're deliberately letting some requests through.
+
+Don't:
+
+```ts
+// api/fetchListItems.test.ts
+
+import { describe, expect, it, vi } from 'vitest'
+
+import { fetchListItems } from './fetchListItems'
+import { isListItem } from './isListItem'
+
+vi.mock('./isListItem', () => ({
+	isListItem: vi.fn(() => true),
+}))
+
+describe('fetchListItems', () => {
+	it('works', async () => {
+		globalThis.fetch = vi.fn(() => Promise.resolve(new Response('[{}]')))
+
+		await fetchListItems('fruit')
+
+		expect(isListItem).toHaveBeenCalled()
+	})
+})
+```
+
+Problems with this version:
+
+- It mocks `isListItem`, a module the project owns, so the real guard never runs. The test passes with data that should be rejected.
+- It checks that a function was called, not what the caller gets back.
+- It replaces the global `fetch` by hand and never restores it, so the fake leaks into every test that runs after it.
+- The test name "works" describes nothing.
 
 Do:
 
@@ -1143,38 +1175,6 @@ describe('fetchListItems', () => {
 	})
 })
 ```
-
-Don't:
-
-```ts
-// api/fetchListItems.test.ts
-
-import { describe, expect, it, vi } from 'vitest'
-
-import { fetchListItems } from './fetchListItems'
-import { isListItem } from './isListItem'
-
-vi.mock('./isListItem', () => ({
-	isListItem: vi.fn(() => true),
-}))
-
-describe('fetchListItems', () => {
-	it('works', async () => {
-		globalThis.fetch = vi.fn(() => Promise.resolve(new Response('[{}]')))
-
-		await fetchListItems('fruit')
-
-		expect(isListItem).toHaveBeenCalled()
-	})
-})
-```
-
-Problems with this version:
-
-- It mocks `isListItem`, a module the project owns, so the real guard never runs. The test passes with data that should be rejected.
-- It checks that a function was called, not what the caller gets back.
-- It replaces the global `fetch` by hand and never restores it, so the fake leaks into every test that runs after it.
-- The test name "works" describes nothing.
 
 ### Suggested Lint Rules for TypeScript
 
@@ -1269,55 +1269,6 @@ Components follow the same module rules as any other TypeScript code (see [Modul
 
 In the case of more complex components where there are multiple files in the domain, a folder can group the files together, but the folder name should be the same as the name of the entry component. Child components used only by that component live in its folder too (see [Decomposition](#decomposition)).
 
-Do:
-
-- MyComponent
-  + MyChildComponent.tsx
-  + MyComponent.tsx
-  - index.ts
-
-```tsx
-// MyComponent/MyChildComponent.tsx
-
-import type { FC } from 'react'
-
-/** What a parent passes to `MyChildComponent`. */
-export type MyChildComponentProps = {
-	/** Name to show. */
-	readonly name: string
-}
-
-/** Shows a name. Used only by its parent component. */
-export const MyChildComponent: FC<MyChildComponentProps> = ({ name }) => {
-	return <div>{name}</div>
-}
-```
-
-```tsx
-// MyComponent/MyComponent.tsx
-
-import type { FC } from 'react'
-
-import { MyChildComponent } from './MyChildComponent'
-
-/** What a parent passes to `MyComponent`. */
-export type MyComponentProps = {
-	/** Name to show. */
-	readonly name: string
-}
-
-/** Shows a name. */
-export const MyComponent: FC<MyComponentProps> = ({ name }) => {
-	return <MyChildComponent name={name} />
-}
-```
-
-```ts
-// MyComponent/index.ts
-
-export { MyComponent, type MyComponentProps } from './MyComponent'
-```
-
 Don't:
 
 - MyComponent
@@ -1371,20 +1322,36 @@ Problems with this version:
 
 - The entry component is named `MyBadComponent`, but the folder is `MyComponent`. Imports from the folder no longer match what they return.
 
-### Function Components
-
-Modern React prefers function components over class components. There's no rule that states we can't use class components, but there should be strong justification that proves a class component is the better solution.
-
-Arrow functions are also preferred over traditional functions (see [Functions](#functions) for the exceptions). When using arrow functions for components, they should be typed using the `FC` type from the `react` library. `FC` is a type, so import it with `import type` (see [Imports](#imports)). If the component takes props, a well defined prop type should accompany the component, reusing the same name as the component the props are used for, appending `Props` to the end of the type's name.
-
-Every prop is marked `readonly`. Props are inputs owned by the parent, and a component should never mutate them.
-
 Do:
 
+- MyComponent
+  + MyChildComponent.tsx
+  + MyComponent.tsx
+  - index.ts
+
 ```tsx
-// MyComponent.tsx
+// MyComponent/MyChildComponent.tsx
 
 import type { FC } from 'react'
+
+/** What a parent passes to `MyChildComponent`. */
+export type MyChildComponentProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. Used only by its parent component. */
+export const MyChildComponent: FC<MyChildComponentProps> = ({ name }) => {
+	return <div>{name}</div>
+}
+```
+
+```tsx
+// MyComponent/MyComponent.tsx
+
+import type { FC } from 'react'
+
+import { MyChildComponent } from './MyChildComponent'
 
 /** What a parent passes to `MyComponent`. */
 export type MyComponentProps = {
@@ -1394,9 +1361,23 @@ export type MyComponentProps = {
 
 /** Shows a name. */
 export const MyComponent: FC<MyComponentProps> = ({ name }) => {
-	return <div>{name}</div>
+	return <MyChildComponent name={name} />
 }
 ```
+
+```ts
+// MyComponent/index.ts
+
+export { MyComponent, type MyComponentProps } from './MyComponent'
+```
+
+### Function Components
+
+Modern React prefers function components over class components. There's no rule that states we can't use class components, but there should be strong justification that proves a class component is the better solution.
+
+Arrow functions are also preferred over traditional functions (see [Functions](#functions) for the exceptions). When using arrow functions for components, they should be typed using the `FC` type from the `react` library. `FC` is a type, so import it with `import type` (see [Imports](#imports)). If the component takes props, a well defined prop type should accompany the component, reusing the same name as the component the props are used for, appending `Props` to the end of the type's name.
+
+Every prop is marked `readonly`. Props are inputs owned by the parent, and a component should never mutate them.
 
 Don't:
 
@@ -1486,6 +1467,25 @@ Problems with this version:
 
 - The prop isn't marked `readonly`.
 
+Do:
+
+```tsx
+// MyComponent.tsx
+
+import type { FC } from 'react'
+
+/** What a parent passes to `MyComponent`. */
+export type MyComponentProps = {
+	/** Name to show. */
+	readonly name: string
+}
+
+/** Shows a name. */
+export const MyComponent: FC<MyComponentProps> = ({ name }) => {
+	return <div>{name}</div>
+}
+```
+
 #### Generic Components
 
 `FC<Props>` can't express a generic component, because the type parameter has to belong to the function itself. Generic components are the one exception to the `FC` rule: write them as a generic arrow function with typed props and a `ReactNode` return type. The trailing comma in `<T,>` keeps the `.tsx` parser from reading it as JSX.
@@ -1530,6 +1530,39 @@ export const ItemList = <T,>({ items, getKey, renderItem }: ItemListProps<T>): R
 - **A child component used by one parent lives in that parent's folder.** If the child has files of its own, it gets its own folder inside the parent's folder. A component used more widely moves up only as far as it needs to: one shared within an area of the app stays in that area, and common components used across the app go in a top-level folder like `components/` (see [Layout Additions for React](#layout-additions-for-react)).
 - **A named region of JSX becomes a named component.** If you'd describe part of a component's JSX by name, like "the title bar", "the footer" or "the toolbar", or you're tempted to label it with a comment, extract it into a component with that name.
 - **Each component calls the hooks whose results it uses.** A parent doesn't call a hook just to pass its result down as props. This works because shared state lives in a provider or store (see [State Placement](#state-placement)), so every component that calls the hook gets the same state. If two siblings need the same local state, move that state into a provider instead of calling the hook in their parent. Passing a plain value a child needs, like a `listId`, is still fine. A value that changes often should never pass through a component that doesn't draw it (see [Subscribe Where It's Drawn](#subscribe-where-its-drawn)).
+
+Don't:
+
+```tsx
+// features/recorder/RecorderScreen.tsx
+
+import type { FC } from 'react'
+
+import { RecordButton } from '@/features/recorder/RecordButton'
+import { useRecorder } from '@/features/recorder/useRecorder'
+
+/** The recorder's screen: its title bar and the record button. */
+export const RecorderScreen: FC = () => {
+	const recorder = useRecorder()
+
+	return (
+		<main>
+			{/* Title bar */}
+			<header>
+				<h1>Recorder</h1>
+				{recorder.isRecording ? <span>Recording</span> : null}
+			</header>
+			<RecordButton recorder={recorder} />
+		</main>
+	)
+}
+```
+
+Problems with this version:
+
+- `RecordButton` is only used here, but it sits at the feature level instead of in `RecorderScreen`'s folder.
+- The title bar is a named region of JSX, labeled with a comment, instead of a `RecorderTitleBar` component.
+- `RecorderScreen` calls `useRecorder` only to pass the result to `RecordButton` as a prop. `RecordButton` should call the hook itself.
 
 Do:
 
@@ -1577,39 +1610,6 @@ export const RecordButton: FC = () => {
 }
 ```
 
-Don't:
-
-```tsx
-// features/recorder/RecorderScreen.tsx
-
-import type { FC } from 'react'
-
-import { RecordButton } from '@/features/recorder/RecordButton'
-import { useRecorder } from '@/features/recorder/useRecorder'
-
-/** The recorder's screen: its title bar and the record button. */
-export const RecorderScreen: FC = () => {
-	const recorder = useRecorder()
-
-	return (
-		<main>
-			{/* Title bar */}
-			<header>
-				<h1>Recorder</h1>
-				{recorder.isRecording ? <span>Recording</span> : null}
-			</header>
-			<RecordButton recorder={recorder} />
-		</main>
-	)
-}
-```
-
-Problems with this version:
-
-- `RecordButton` is only used here, but it sits at the feature level instead of in `RecorderScreen`'s folder.
-- The title bar is a named region of JSX, labeled with a comment, instead of a `RecorderTitleBar` component.
-- `RecorderScreen` calls `useRecorder` only to pass the result to `RecordButton` as a prop. `RecordButton` should call the hook itself.
-
 ### Composition
 
 A component can get its content in two ways. Its props can describe the content, with flags and data that the component turns into elements. Or the caller can pass the elements in. The second way is composition, and it's the default for shared components, because each caller arranges the content it needs without the component having to know about it.
@@ -1630,6 +1630,80 @@ How to compose:
 - **Pass a function only when the content needs data the component owns**, as `renderItem` does in [Generic Components](#generic-components). Otherwise pass an element.
 
 Composition doesn't reduce rendering on its own. A part that receives `children` doesn't re-render them when its own state changes, but the parts' shared context still follows [Contexts and Stores](#contexts-and-stores), and a caller that builds the parts from a value that changes re-renders all of them (see [Subscribe Where It's Drawn](#subscribe-where-its-drawn)).
+
+Don't:
+
+```tsx
+// components/Panel.tsx
+
+import { type FC, type ReactNode, useState } from 'react'
+
+/** What a parent passes to `Panel`. */
+export type PanelProps = {
+	/** The panel's heading. */
+	readonly title: string
+	/** The panel's main content. */
+	readonly children: ReactNode
+	/** Whether the user can collapse the body. */
+	readonly isCollapsible?: boolean
+	/** Whether to show a close button in the header. */
+	readonly showCloseButton?: boolean
+	/** Called when the user presses the close button. */
+	readonly onClose?: () => void
+	/** Label for an extra button in the header. */
+	readonly headerActionLabel?: string
+	/** Called when the user presses the extra button. */
+	readonly onHeaderAction?: () => void
+	/** Text for a footer under the body. */
+	readonly footerText?: string
+}
+
+/** A titled box, with an optional collapse button, close button, header action and footer. */
+export const Panel: FC<PanelProps> = ({
+	title,
+	children,
+	isCollapsible = false,
+	showCloseButton = false,
+	onClose,
+	headerActionLabel,
+	onHeaderAction,
+	footerText,
+}) => {
+	const [isOpen, setIsOpen] = useState(true)
+
+	return (
+		<section>
+			<header>
+				<h2>{title}</h2>
+				{headerActionLabel ? (
+					<button type="button" onClick={onHeaderAction}>
+						{headerActionLabel}
+					</button>
+				) : null}
+				{isCollapsible ? (
+					<button type="button" onClick={() => setIsOpen(!isOpen)}>
+						{isOpen ? 'Collapse' : 'Expand'}
+					</button>
+				) : null}
+				{showCloseButton ? (
+					<button type="button" onClick={onClose}>
+						Close
+					</button>
+				) : null}
+			</header>
+			{isOpen ? <div>{children}</div> : null}
+			{footerText ? <footer>{footerText}</footer> : null}
+		</section>
+	)
+}
+```
+
+Problems with this version:
+
+- Six of the eight props exist only to show or fill in a region. Each new caller with a new need adds another prop, and another branch in `Panel`.
+- Props that only work together aren't tied together. `showCloseButton` without `onClose` type-checks, and renders a button that does nothing.
+- A caller can't change the order of the header's buttons, or put anything else in the header, without a change to the shared component.
+- The body is removed from the tree when the panel collapses, so anything the user typed in it is lost (see [Tree Shape](#tree-shape)).
 
 Do:
 
@@ -1827,80 +1901,6 @@ export const ShippingPanel: FC<ShippingPanelProps> = ({ onClose }) => {
 
 The close button is the caller's own. `Panel` didn't have to change to allow it.
 
-Don't:
-
-```tsx
-// components/Panel.tsx
-
-import { type FC, type ReactNode, useState } from 'react'
-
-/** What a parent passes to `Panel`. */
-export type PanelProps = {
-	/** The panel's heading. */
-	readonly title: string
-	/** The panel's main content. */
-	readonly children: ReactNode
-	/** Whether the user can collapse the body. */
-	readonly isCollapsible?: boolean
-	/** Whether to show a close button in the header. */
-	readonly showCloseButton?: boolean
-	/** Called when the user presses the close button. */
-	readonly onClose?: () => void
-	/** Label for an extra button in the header. */
-	readonly headerActionLabel?: string
-	/** Called when the user presses the extra button. */
-	readonly onHeaderAction?: () => void
-	/** Text for a footer under the body. */
-	readonly footerText?: string
-}
-
-/** A titled box, with an optional collapse button, close button, header action and footer. */
-export const Panel: FC<PanelProps> = ({
-	title,
-	children,
-	isCollapsible = false,
-	showCloseButton = false,
-	onClose,
-	headerActionLabel,
-	onHeaderAction,
-	footerText,
-}) => {
-	const [isOpen, setIsOpen] = useState(true)
-
-	return (
-		<section>
-			<header>
-				<h2>{title}</h2>
-				{headerActionLabel ? (
-					<button type="button" onClick={onHeaderAction}>
-						{headerActionLabel}
-					</button>
-				) : null}
-				{isCollapsible ? (
-					<button type="button" onClick={() => setIsOpen(!isOpen)}>
-						{isOpen ? 'Collapse' : 'Expand'}
-					</button>
-				) : null}
-				{showCloseButton ? (
-					<button type="button" onClick={onClose}>
-						Close
-					</button>
-				) : null}
-			</header>
-			{isOpen ? <div>{children}</div> : null}
-			{footerText ? <footer>{footerText}</footer> : null}
-		</section>
-	)
-}
-```
-
-Problems with this version:
-
-- Six of the eight props exist only to show or fill in a region. Each new caller with a new need adds another prop, and another branch in `Panel`.
-- Props that only work together aren't tied together. `showCloseButton` without `onClose` type-checks, and renders a button that does nothing.
-- A caller can't change the order of the header's buttons, or put anything else in the header, without a change to the shared component.
-- The body is removed from the tree when the panel collapses, so anything the user typed in it is lost (see [Tree Shape](#tree-shape)).
-
 ### State Placement
 
 Put each piece of state in the narrowest place that every component using it can reach:
@@ -1915,6 +1915,35 @@ Never keep mutable state in module scope for UI. A `let` or a `Map` at the top o
 
 - **A cache of fetched data**, with an explicit eviction rule. It's a data cache rather than UI state (see [Stable Promises](#stable-promises)).
 - **A subscription to something outside React**, like the clock, the window or a socket, that components read with `useSyncExternalStore`. It needs a set of listeners, and it must start with the first subscriber and stop with the last (see [Values That Change on Their Own](#values-that-change-on-their-own)).
+
+Don't:
+
+```ts
+// features/recorder/recorderSession.ts
+
+let isRecording = false
+
+/** Starts a recording. */
+export const startRecording = (): void => {
+	isRecording = true
+}
+
+/** Stops the recording. */
+export const stopRecording = (): void => {
+	isRecording = false
+}
+
+/** Says whether a recording is running. */
+export const getIsRecording = (): boolean => {
+	return isRecording
+}
+```
+
+Problems with this version:
+
+- React doesn't know when `isRecording` changes, so components that read it don't re-render.
+- The value outlives the component tree. It survives unmounting and hot reloads, and leaks from one test into the next.
+- A file of related functions breaks the one-export-per-file rule. It's a sign the state needs a provider.
 
 Do:
 
@@ -1997,35 +2026,6 @@ export const useRecorder = (): UseRecorderResult => {
 }
 ```
 
-Don't:
-
-```ts
-// features/recorder/recorderSession.ts
-
-let isRecording = false
-
-/** Starts a recording. */
-export const startRecording = (): void => {
-	isRecording = true
-}
-
-/** Stops the recording. */
-export const stopRecording = (): void => {
-	isRecording = false
-}
-
-/** Says whether a recording is running. */
-export const getIsRecording = (): boolean => {
-	return isRecording
-}
-```
-
-Problems with this version:
-
-- React doesn't know when `isRecording` changes, so components that read it don't re-render.
-- The value outlives the component tree. It survives unmounting and hot reloads, and leaks from one test into the next.
-- A file of related functions breaks the one-export-per-file rule. It's a sign the state needs a provider.
-
 ### Hooks
 
 Hooks let us group stateful logic by domain and keep components focused on rendering. A component should call hooks and render their results. It shouldn't fetch, filter, or transform data itself.
@@ -2045,6 +2045,78 @@ Loading and error states:
 - **Default:** for data that's only displayed, read it with `use()` and let `<Suspense>` and an error boundary handle the loading and error states. In that case, don't track `isLoading` or `error` in the component or hook. The example below follows this default.
 - **Exception:** when a read is mixed with edits to the same data, polled on an interval, or comes from a synchronous source, a `use<Domain>` hook that owns its own loading and error state is fine. Model that state as a discriminated union (see [Discriminated Unions](#discriminated-unions)), not as separate `isLoading` and `error` flags.
 - Promises passed to `use()` must be stable across renders. Create them in a cache or a parent, never inline during render (see [Stable Promises](#stable-promises)).
+
+Don't:
+
+```tsx
+// DataList.tsx
+
+import { type FC, useEffect, useState } from 'react'
+
+import { fetchListItems } from '@/api/fetchListItems'
+
+/** What a parent passes to `DataList`. */
+export type DataListProps = {
+	/** ID of the list to show. */
+	readonly listId: string
+}
+
+/**
+ * Shows a list of items that the user can search and sort.
+ *
+ * Handles its own loading and error states.
+ */
+export const DataList: FC<DataListProps> = ({ listId }) => {
+	const [items, setItems] = useState<any[]>([])
+	const [loading, setLoading] = useState(true)
+	const [err, setErr] = useState<any>(null)
+	const [q, setQ] = useState('')
+	const [asc, setAsc] = useState(true)
+
+	useEffect(() => {
+		setLoading(true)
+		fetchListItems(listId)
+			.then((res) => {
+				setItems(res)
+				setLoading(false)
+			})
+			.catch((e) => {
+				setErr(e)
+				setLoading(false)
+			})
+	}, [listId])
+
+	if (loading) return <p>Loading…</p>
+	if (err) return <p>Error: {err.message}</p>
+
+	// sorts state in place and recalculates on every render
+	const sorted = items.sort((a, b) =>
+		asc ? a.label.localeCompare(b.label) : b.label.localeCompare(a.label),
+	)
+
+	return (
+		<section>
+			<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" />
+			<button onClick={() => setAsc(!asc)}>Sort {asc ? 'A–Z' : 'Z–A'}</button>
+			<ul>
+				{sorted
+					.filter((i) => i.label.toLowerCase().includes(q.trim().toLowerCase()))
+					.map((i) => (
+						<li key={i.id}>{i.label}</li>
+					))}
+			</ul>
+		</section>
+	)
+}
+```
+
+Problems with this version:
+
+- Fetching, filtering, sorting, and rendering are tangled together in one component, so none of them can be reused or tested on their own.
+- Loading and error states are managed by hand with `useState` and `useEffect` instead of `use()`, `<Suspense>`, and an error boundary.
+- The effect has no cleanup. If `listId` changes quickly, a slow earlier response can overwrite a newer one.
+- `items.sort()` mutates state directly, and the sort runs again on every keystroke.
+- `any` types and short names like `q` and `err` hide what the state represents.
 
 Do:
 
@@ -2233,78 +2305,6 @@ export const DataList: FC<DataListProps> = ({ listId }) => {
 export { DataList, type DataListProps } from './DataList'
 ```
 
-Don't:
-
-```tsx
-// DataList.tsx
-
-import { type FC, useEffect, useState } from 'react'
-
-import { fetchListItems } from '@/api/fetchListItems'
-
-/** What a parent passes to `DataList`. */
-export type DataListProps = {
-	/** ID of the list to show. */
-	readonly listId: string
-}
-
-/**
- * Shows a list of items that the user can search and sort.
- *
- * Handles its own loading and error states.
- */
-export const DataList: FC<DataListProps> = ({ listId }) => {
-	const [items, setItems] = useState<any[]>([])
-	const [loading, setLoading] = useState(true)
-	const [err, setErr] = useState<any>(null)
-	const [q, setQ] = useState('')
-	const [asc, setAsc] = useState(true)
-
-	useEffect(() => {
-		setLoading(true)
-		fetchListItems(listId)
-			.then((res) => {
-				setItems(res)
-				setLoading(false)
-			})
-			.catch((e) => {
-				setErr(e)
-				setLoading(false)
-			})
-	}, [listId])
-
-	if (loading) return <p>Loading…</p>
-	if (err) return <p>Error: {err.message}</p>
-
-	// sorts state in place and recalculates on every render
-	const sorted = items.sort((a, b) =>
-		asc ? a.label.localeCompare(b.label) : b.label.localeCompare(a.label),
-	)
-
-	return (
-		<section>
-			<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" />
-			<button onClick={() => setAsc(!asc)}>Sort {asc ? 'A–Z' : 'Z–A'}</button>
-			<ul>
-				{sorted
-					.filter((i) => i.label.toLowerCase().includes(q.trim().toLowerCase()))
-					.map((i) => (
-						<li key={i.id}>{i.label}</li>
-					))}
-			</ul>
-		</section>
-	)
-}
-```
-
-Problems with this version:
-
-- Fetching, filtering, sorting, and rendering are tangled together in one component, so none of them can be reused or tested on their own.
-- Loading and error states are managed by hand with `useState` and `useEffect` instead of `use()`, `<Suspense>`, and an error boundary.
-- The effect has no cleanup. If `listId` changes quickly, a slow earlier response can overwrite a newer one.
-- `items.sort()` mutates state directly, and the sort runs again on every keystroke.
-- `any` types and short names like `q` and `err` hide what the state represents.
-
 #### Error Boundaries
 
 React 19 still has no hook-based error boundary, so catching render errors needs a class component. Use the `react-error-boundary` package's `ErrorBoundary` rather than writing one per feature. If a custom boundary is needed, it is one of the cases where a class component is justified (see [Function Components](#function-components)). Keep it in its own file named after the class, and pass `resetKeys` so the boundary recovers when the inputs that caused the error change.
@@ -2373,38 +2373,6 @@ A remount costs more than any re-render. The component's state is lost, all its 
 - **An effect that follows a continuous input doesn't go through state.** Hover styles, scroll-linked effects, dragging and animation belong in CSS, or in a ref with a direct write to the element. On React Native, use an animated value (see [Platform Notes: React Native](#platform-notes-react-native)).
 - **Never read the clock or a random number while rendering.** `Date.now()`, `new Date()` and `Math.random()` give a different answer on every call, and the React Compiler caches the first answer for good. Read the time through a subscription (see [Values That Change on Their Own](#values-that-change-on-their-own)), or inside an event handler at the moment it's needed.
 
-Do:
-
-```tsx
-// features/layout/SplitHandle.tsx
-
-import { type FC, type PointerEvent, useRef } from 'react'
-
-/** What a parent passes to `SplitHandle`. */
-export type SplitHandleProps = {
-	/** Called once when a drag ends, with how far the handle moved to the right, in pixels. */
-	readonly onResize: (deltaX: number) => void
-}
-
-/** A bar the user drags sideways to resize the panel next to it. */
-export const SplitHandle: FC<SplitHandleProps> = ({ onResize }) => {
-	const startXRef = useRef<number | null>(null)
-
-	const startDrag = (event: PointerEvent<HTMLDivElement>) => {
-		startXRef.current = event.clientX
-	}
-
-	const endDrag = (event: PointerEvent<HTMLDivElement>) => {
-		if (startXRef.current !== null) {
-			onResize(event.clientX - startXRef.current)
-			startXRef.current = null
-		}
-	}
-
-	return <div role="separator" aria-orientation="vertical" onPointerDown={startDrag} onPointerUp={endDrag} />
-}
-```
-
 Don't:
 
 ```tsx
@@ -2455,6 +2423,38 @@ Problems with this version:
 - `startX` and `currentX` are never drawn. They're only read when the drag ends, so they belong in a ref.
 - `currentX` is set on every pointer move, so the component re-renders many times a second while the pointer is over it, to draw the same `div`.
 
+Do:
+
+```tsx
+// features/layout/SplitHandle.tsx
+
+import { type FC, type PointerEvent, useRef } from 'react'
+
+/** What a parent passes to `SplitHandle`. */
+export type SplitHandleProps = {
+	/** Called once when a drag ends, with how far the handle moved to the right, in pixels. */
+	readonly onResize: (deltaX: number) => void
+}
+
+/** A bar the user drags sideways to resize the panel next to it. */
+export const SplitHandle: FC<SplitHandleProps> = ({ onResize }) => {
+	const startXRef = useRef<number | null>(null)
+
+	const startDrag = (event: PointerEvent<HTMLDivElement>) => {
+		startXRef.current = event.clientX
+	}
+
+	const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+		if (startXRef.current !== null) {
+			onResize(event.clientX - startXRef.current)
+			startXRef.current = null
+		}
+	}
+
+	return <div role="separator" aria-orientation="vertical" onPointerDown={startDrag} onPointerUp={endDrag} />
+}
+```
+
 #### Values That Change on Their Own
 
 The time, the scroll position, the pointer, the window's size, a socket and an upload's progress all change without the user doing anything in the component. For values like these:
@@ -2469,6 +2469,67 @@ The file that owns a subscription keeps a set of listeners in module scope, and 
 - One file owns the subscription, and that file is neither a component nor a hook.
 - It starts with the first subscriber and stops with the last, so nothing outlives the components that use it.
 - It keeps no copy of the value when the source can be asked for it, as the clock and the window can. A source that can't be asked, like a socket, may keep its latest message, and drops it when the last subscriber leaves.
+
+Don't:
+
+```ts
+// hooks/useNow.ts
+
+import { useEffect, useState } from 'react'
+
+/** Gives the current time as an ISO 8601 string, updated every second. */
+export const useNow = (): string => {
+	const [now, setNow] = useState(() => new Date().toISOString())
+
+	useEffect(() => {
+		const timer = setInterval(() => {
+			setNow(new Date().toISOString())
+		}, 1000)
+
+		return () => {
+			clearInterval(timer)
+		}
+	}, [])
+
+	return now
+}
+```
+
+```tsx
+// features/tasks/TaskList/TaskList.tsx
+
+import type { FC } from 'react'
+
+import type { Task } from '@/features/tasks/Task'
+import { useNow } from '@/hooks/useNow'
+
+import { TaskRow } from './TaskRow'
+
+/** What a parent passes to `TaskList`. */
+export type TaskListProps = {
+	/** The tasks to show, in order. */
+	readonly tasks: readonly Task[]
+}
+
+/** Shows the user's tasks, and marks the overdue ones. */
+export const TaskList: FC<TaskListProps> = ({ tasks }) => {
+	const now = useNow()
+
+	return (
+		<ul>
+			{tasks.map((task) => (
+				<TaskRow key={task.id} task={task} now={now} />
+			))}
+		</ul>
+	)
+}
+```
+
+Problems with this version:
+
+- `now` changes every second, but a row only looks different at the moment its task becomes overdue. With 20 tasks, the rows render 1,200 times a minute to draw the same thing. In the version above, one `DueBadge` renders once.
+- `TaskList` draws nothing from `now`. It holds the value only to pass it down, so it re-renders every second too.
+- Each component that calls `useNow` gets its own timer and its own render. Moving the call into each row would stop `TaskList` re-rendering, and start 20 timers.
 
 Do:
 
@@ -2553,67 +2614,6 @@ export const DueBadge: FC<DueBadgeProps> = ({ dueAt }) => {
 
 A clock that shows hours and minutes uses the same subscription, with a snapshot rounded down to the minute. Its component then renders once a minute.
 
-Don't:
-
-```ts
-// hooks/useNow.ts
-
-import { useEffect, useState } from 'react'
-
-/** Gives the current time as an ISO 8601 string, updated every second. */
-export const useNow = (): string => {
-	const [now, setNow] = useState(() => new Date().toISOString())
-
-	useEffect(() => {
-		const timer = setInterval(() => {
-			setNow(new Date().toISOString())
-		}, 1000)
-
-		return () => {
-			clearInterval(timer)
-		}
-	}, [])
-
-	return now
-}
-```
-
-```tsx
-// features/tasks/TaskList/TaskList.tsx
-
-import type { FC } from 'react'
-
-import type { Task } from '@/features/tasks/Task'
-import { useNow } from '@/hooks/useNow'
-
-import { TaskRow } from './TaskRow'
-
-/** What a parent passes to `TaskList`. */
-export type TaskListProps = {
-	/** The tasks to show, in order. */
-	readonly tasks: readonly Task[]
-}
-
-/** Shows the user's tasks, and marks the overdue ones. */
-export const TaskList: FC<TaskListProps> = ({ tasks }) => {
-	const now = useNow()
-
-	return (
-		<ul>
-			{tasks.map((task) => (
-				<TaskRow key={task.id} task={task} now={now} />
-			))}
-		</ul>
-	)
-}
-```
-
-Problems with this version:
-
-- `now` changes every second, but a row only looks different at the moment its task becomes overdue. With 20 tasks, the rows render 1,200 times a minute to draw the same thing. In the version above, one `DueBadge` renders once.
-- `TaskList` draws nothing from `now`. It holds the value only to pass it down, so it re-renders every second too.
-- Each component that calls `useNow` gets its own timer and its own render. Moving the call into each row would stop `TaskList` re-rendering, and start 20 timers.
-
 #### Subscribe Where It's Drawn
 
 - **The component that draws a changing value is the one that subscribes to it.** It calls the hook, reads the context or reads the store itself (see [Decomposition](#decomposition)). Don't hold the value in an ancestor and pass it down. Every component it passes through re-renders with it.
@@ -2625,6 +2625,38 @@ Problems with this version:
 - **Take primitives out of a library hook's result before passing anything down.** Some hooks build a new object on every call. Pass `params.get('q')`, not `params`.
 - **Read a context in a component that's on screen.** A component that reads a context and then returns `null` still re-renders when the context changes. Move the read into a child that's only rendered when there's something to show.
 - **Call `useTransition` and `useFormStatus` in the control that shows the pending state.** Each one re-renders the component that calls it when the pending state starts and again when it ends. In a button, that's the button. In a screen, it's the screen.
+
+Don't:
+
+```tsx
+// features/chat/ChatScreen/ChatScreen.tsx
+
+import { type FC, useState } from 'react'
+
+import { useChat } from '@/features/chat/useChat'
+
+import { MessageComposer } from './MessageComposer'
+import { MessageList } from './MessageList'
+
+/** The chat screen: the conversation so far, and a box to write the next message. */
+export const ChatScreen: FC = () => {
+	const { sendMessage } = useChat()
+	const [draft, setDraft] = useState('')
+
+	return (
+		<main>
+			<MessageList />
+			<MessageComposer draft={draft} onDraftChange={setDraft} onSend={() => sendMessage(draft)} />
+		</main>
+	)
+}
+```
+
+Problems with this version:
+
+- `ChatScreen` re-renders on every keystroke, and it draws nothing from `draft`.
+- `onSend` reads `draft`, so it's a new function on every keystroke. Anything it's passed to re-renders with it.
+- `ChatScreen` calls `useChat` only to hand `sendMessage` to its child.
 
 Do:
 
@@ -2678,38 +2710,6 @@ export const MessageComposer: FC = () => {
 }
 ```
 
-Don't:
-
-```tsx
-// features/chat/ChatScreen/ChatScreen.tsx
-
-import { type FC, useState } from 'react'
-
-import { useChat } from '@/features/chat/useChat'
-
-import { MessageComposer } from './MessageComposer'
-import { MessageList } from './MessageList'
-
-/** The chat screen: the conversation so far, and a box to write the next message. */
-export const ChatScreen: FC = () => {
-	const { sendMessage } = useChat()
-	const [draft, setDraft] = useState('')
-
-	return (
-		<main>
-			<MessageList />
-			<MessageComposer draft={draft} onDraftChange={setDraft} onSend={() => sendMessage(draft)} />
-		</main>
-	)
-}
-```
-
-Problems with this version:
-
-- `ChatScreen` re-renders on every keystroke, and it draws nothing from `draft`.
-- `onSend` reads `draft`, so it's a new function on every keystroke. Anything it's passed to re-renders with it.
-- `ChatScreen` calls `useChat` only to hand `sendMessage` to its child.
-
 #### Contexts and Stores
 
 A context has no way to select part of its value. When the value changes, every component that reads the context re-renders, whichever field it uses, and whether or not its parents are memoized.
@@ -2718,6 +2718,74 @@ A context has no way to select part of its value. When the value changes, every 
 - **Put the actions in their own context as soon as one component uses only the actions.** Functions that are created once never change, so a component that reads only the actions context never re-renders because of it.
 - **A value that changes many times a second doesn't go in a context.** Put it behind a subscription, where each component's snapshot picks what it draws (see [Values That Change on Their Own](#values-that-change-on-their-own)).
 - **Subscribe to a store with a selector that returns one primitive, or one object the store already holds.** Never subscribe to the store's whole state, and never build a new object in a selector.
+
+Don't:
+
+```tsx
+// features/cart/CartProvider.tsx
+
+import { type FC, type ReactNode, useMemo, useState } from 'react'
+
+import { CartContext } from './CartContext'
+
+/** What a parent passes to `CartProvider`. */
+export type CartProviderProps = {
+	/** The part of the app that can use the cart. */
+	readonly children: ReactNode
+}
+
+/** Holds the cart for the components inside it. */
+export const CartProvider: FC<CartProviderProps> = ({ children }) => {
+	const [productIds, setProductIds] = useState<readonly string[]>([])
+
+	const value = useMemo(
+		() => ({
+			productIds,
+			addProduct: (productId: string) => {
+				setProductIds([...productIds, productId])
+			},
+			clear: () => {
+				setProductIds([])
+			},
+		}),
+		[productIds],
+	)
+
+	return <CartContext value={value}>{children}</CartContext>
+}
+```
+
+```tsx
+// features/cart/AddToCartButton.tsx
+
+import type { FC } from 'react'
+
+import { useCart } from './useCart'
+
+/** What a parent passes to `AddToCartButton`. */
+export type AddToCartButtonProps = {
+	/** ID of the product the button adds. */
+	readonly productId: string
+}
+
+/** Adds one of a product to the cart. */
+export const AddToCartButton: FC<AddToCartButtonProps> = ({ productId }) => {
+	const { addProduct } = useCart()
+
+	return (
+		<button type="button" onClick={() => addProduct(productId)}>
+			Add to cart
+		</button>
+	)
+}
+```
+
+Problems with this version:
+
+- `AddToCartButton` only calls `addProduct`, but it reads a context whose value is rebuilt whenever `productIds` changes. Adding one product re-renders every add button on the page.
+- Wrapping the button in `memo()` wouldn't help. A context change reaches a component through memoized parents.
+- `addProduct` reads `productIds` from the closure, so it has to be rebuilt after every change. An updater that takes the previous state never needs rebuilding (see [State Updates](#state-updates)).
+- `clear` sets a new empty array even when the cart is already empty, which re-renders every component that reads the context for no change.
 
 Do:
 
@@ -2808,74 +2876,6 @@ export const AddToCartButton: FC<AddToCartButtonProps> = ({ productId }) => {
 
 `CartProductIdsContext`, `useCartActions` and `useCartProductIds` follow the shape of `RecorderContext` and `useRecorder` in [State Placement](#state-placement).
 
-Don't:
-
-```tsx
-// features/cart/CartProvider.tsx
-
-import { type FC, type ReactNode, useMemo, useState } from 'react'
-
-import { CartContext } from './CartContext'
-
-/** What a parent passes to `CartProvider`. */
-export type CartProviderProps = {
-	/** The part of the app that can use the cart. */
-	readonly children: ReactNode
-}
-
-/** Holds the cart for the components inside it. */
-export const CartProvider: FC<CartProviderProps> = ({ children }) => {
-	const [productIds, setProductIds] = useState<readonly string[]>([])
-
-	const value = useMemo(
-		() => ({
-			productIds,
-			addProduct: (productId: string) => {
-				setProductIds([...productIds, productId])
-			},
-			clear: () => {
-				setProductIds([])
-			},
-		}),
-		[productIds],
-	)
-
-	return <CartContext value={value}>{children}</CartContext>
-}
-```
-
-```tsx
-// features/cart/AddToCartButton.tsx
-
-import type { FC } from 'react'
-
-import { useCart } from './useCart'
-
-/** What a parent passes to `AddToCartButton`. */
-export type AddToCartButtonProps = {
-	/** ID of the product the button adds. */
-	readonly productId: string
-}
-
-/** Adds one of a product to the cart. */
-export const AddToCartButton: FC<AddToCartButtonProps> = ({ productId }) => {
-	const { addProduct } = useCart()
-
-	return (
-		<button type="button" onClick={() => addProduct(productId)}>
-			Add to cart
-		</button>
-	)
-}
-```
-
-Problems with this version:
-
-- `AddToCartButton` only calls `addProduct`, but it reads a context whose value is rebuilt whenever `productIds` changes. Adding one product re-renders every add button on the page.
-- Wrapping the button in `memo()` wouldn't help. A context change reaches a component through memoized parents.
-- `addProduct` reads `productIds` from the closure, so it has to be rebuilt after every change. An updater that takes the previous state never needs rebuilding (see [State Updates](#state-updates)).
-- `clear` sets a new empty array even when the cart is already empty, which re-renders every component that reads the context for no change.
-
 #### List Rows
 
 - **A row is its own component, wrapped in `memo()`, with or without the React Compiler.** The compiler caches a whole `items.map(...)` as one value. When anything the callback reads changes, every element in the list is rebuilt, and every row gets a new props object. Only `memo()` then compares each row's props and skips the rows where nothing changed.
@@ -2886,6 +2886,54 @@ Problems with this version:
 - **When one item changes, the other items keep their references** (see [State Updates](#state-updates)).
 
 Write a memoized component as an arrow function passed to `memo()`, typed with `FC` like any other component. `memo()` hides the arrow function's name from React's developer tools and from error stacks, so set `displayName` on the line after.
+
+Don't:
+
+```tsx
+// features/tasks/TaskList/TaskList.tsx
+
+import { type FC, useState } from 'react'
+
+import type { Task } from '@/features/tasks/Task'
+
+import { TaskRow } from './TaskRow'
+import { useTaskList } from './useTaskList'
+
+/** What a parent passes to `TaskList`. */
+export type TaskListProps = {
+	/** The tasks to start with. Later changes to this value are ignored. */
+	readonly initialTasks: readonly Task[]
+}
+
+/** Shows the user's tasks. The user can check tasks off and select one of them. */
+export const TaskList: FC<TaskListProps> = ({ initialTasks }) => {
+	const { tasks, remainingCount, toggleTask } = useTaskList(initialTasks)
+	const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
+
+	return (
+		<section>
+			<p>{remainingCount} left</p>
+			<ul>
+				{tasks.map((task, index) => (
+					<TaskRow
+						key={index}
+						task={task}
+						selectedTaskId={selectedTaskId}
+						onSelect={() => setSelectedTaskId(task.id)}
+						onToggle={() => toggleTask(task.id)}
+					/>
+				))}
+			</ul>
+		</section>
+	)
+}
+```
+
+Problems with this version:
+
+- Every row receives `selectedTaskId`, so selecting a task re-renders every row. Only two of them look different afterwards.
+- `onSelect` and `onToggle` are new functions for every row on every render, so `memo()` on `TaskRow` can never skip a row.
+- The key is the index. Adding a task at the top gives every row the props of the row above it, and any state inside a row stays with its position instead of its task.
 
 Do:
 
@@ -2977,54 +3025,6 @@ TaskRow.displayName = 'TaskRow'
 
 `useTaskList` is the hook in [State Updates](#state-updates), and `DueBadge` is the component in [Values That Change on Their Own](#values-that-change-on-their-own).
 
-Don't:
-
-```tsx
-// features/tasks/TaskList/TaskList.tsx
-
-import { type FC, useState } from 'react'
-
-import type { Task } from '@/features/tasks/Task'
-
-import { TaskRow } from './TaskRow'
-import { useTaskList } from './useTaskList'
-
-/** What a parent passes to `TaskList`. */
-export type TaskListProps = {
-	/** The tasks to start with. Later changes to this value are ignored. */
-	readonly initialTasks: readonly Task[]
-}
-
-/** Shows the user's tasks. The user can check tasks off and select one of them. */
-export const TaskList: FC<TaskListProps> = ({ initialTasks }) => {
-	const { tasks, remainingCount, toggleTask } = useTaskList(initialTasks)
-	const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
-
-	return (
-		<section>
-			<p>{remainingCount} left</p>
-			<ul>
-				{tasks.map((task, index) => (
-					<TaskRow
-						key={index}
-						task={task}
-						selectedTaskId={selectedTaskId}
-						onSelect={() => setSelectedTaskId(task.id)}
-						onToggle={() => toggleTask(task.id)}
-					/>
-				))}
-			</ul>
-		</section>
-	)
-}
-```
-
-Problems with this version:
-
-- Every row receives `selectedTaskId`, so selecting a task re-renders every row. Only two of them look different afterwards.
-- `onSelect` and `onToggle` are new functions for every row on every render, so `memo()` on `TaskRow` can never skip a row.
-- The key is the index. Adding a task at the top gives every row the props of the row above it, and any state inside a row stays with its position instead of its task.
-
 #### State Updates
 
 - **Compute what can be computed while rendering.** Never set state in an effect to mirror props or other state. Every effect that sets state adds a whole extra render, and a chain of them adds one for each link.
@@ -3033,47 +3033,6 @@ Problems with this version:
 - **When one item in a collection changes, keep the references of the others**: `previous.map((task) => (task.id === taskId ? { ...task, isDone: true } : task))`. A new object for every item re-renders every row.
 - **One user action is one render.** React batches the updates made in one task. Updates on either side of an `await` are in different tasks, and each one renders. Collect the results and set state once, unless showing them as they arrive is the point. Keep values that always change together in one state value.
 - **Check before dispatching from a frequent source.** A component re-runs on every `useReducer` dispatch, even when the reducer returns the state it was given.
-
-Do:
-
-```ts
-// features/tasks/TaskList/useTaskList.ts
-
-import { useCallback, useState } from 'react'
-
-import type { Task } from '@/features/tasks/Task'
-
-/** What `useTaskList` returns. */
-export type UseTaskListResult = {
-	/** The tasks, in the order they're shown. */
-	readonly tasks: readonly Task[]
-	/** How many tasks aren't done yet. */
-	readonly remainingCount: number
-	/** Checks or unchecks one task. The function never changes, so it's safe to pass to every row. */
-	readonly toggleTask: (taskId: string) => void
-}
-
-/**
- * Holds a list of tasks and lets the user check them off.
- *
- * @param initialTasks - The tasks to start with. Later changes to this value are ignored.
- */
-export const useTaskList = (initialTasks: readonly Task[]): UseTaskListResult => {
-	const [tasks, setTasks] = useState(initialTasks)
-
-	const remainingCount = tasks.filter((task) => !task.isDone).length
-
-	const toggleTask = useCallback((taskId: string) => {
-		setTasks((previous) =>
-			previous.map((task) => (task.id === taskId ? { ...task, isDone: !task.isDone } : task)),
-		)
-	}, [])
-
-	return { tasks, remainingCount, toggleTask }
-}
-```
-
-`toggleTask` is passed to memoized rows, so it's wrapped in `useCallback`. With the React Compiler the wrapper can be left out.
 
 Don't:
 
@@ -3129,6 +3088,47 @@ Problems with this version:
 - `toggleTask` reads `tasks` from the closure, so it's a new function after every change. Every row it's passed to re-renders, whichever task was checked.
 - The update makes a new object for every task, so every row's `task` prop changes when one task does.
 
+Do:
+
+```ts
+// features/tasks/TaskList/useTaskList.ts
+
+import { useCallback, useState } from 'react'
+
+import type { Task } from '@/features/tasks/Task'
+
+/** What `useTaskList` returns. */
+export type UseTaskListResult = {
+	/** The tasks, in the order they're shown. */
+	readonly tasks: readonly Task[]
+	/** How many tasks aren't done yet. */
+	readonly remainingCount: number
+	/** Checks or unchecks one task. The function never changes, so it's safe to pass to every row. */
+	readonly toggleTask: (taskId: string) => void
+}
+
+/**
+ * Holds a list of tasks and lets the user check them off.
+ *
+ * @param initialTasks - The tasks to start with. Later changes to this value are ignored.
+ */
+export const useTaskList = (initialTasks: readonly Task[]): UseTaskListResult => {
+	const [tasks, setTasks] = useState(initialTasks)
+
+	const remainingCount = tasks.filter((task) => !task.isDone).length
+
+	const toggleTask = useCallback((taskId: string) => {
+		setTasks((previous) =>
+			previous.map((task) => (task.id === taskId ? { ...task, isDone: !task.isDone } : task)),
+		)
+	}, [])
+
+	return { tasks, remainingCount, toggleTask }
+}
+```
+
+`toggleTask` is passed to memoized rows, so it's wrapped in `useCallback`. With the React Compiler the wrapper can be left out.
+
 #### Tree Shape
 
 React keeps a component's state only while the same component type sits at the same place in the tree with the same key. Anything else is a remount.
@@ -3137,14 +3137,6 @@ React keeps a component's state only while the same component type sits at the s
 - **Keep the tree the same shape in every state, and change props instead of wrappers.** Putting a wrapper around a child in one state and not in another remounts the child each time the state flips.
 - **Put `<Suspense>` around only what waits.** Everything inside a boundary is hidden while its fallback shows, and its layout effects are torn down. On first load, a component inside the boundary is rendered, thrown away and rendered again once the data arrives.
 - **Wrap an update that can suspend in a transition** (see [Stable Promises](#stable-promises)). React then keeps the current content on screen and skips the fallback.
-
-Do:
-
-```tsx
-<section className={isCompact ? 'compact' : undefined}>
-	<TaskList initialTasks={tasks} />
-</section>
-```
 
 Don't:
 
@@ -3161,6 +3153,14 @@ Don't:
 Problems with this version:
 
 - In one branch `TaskList` sits directly in that place in the tree. In the other a `section` sits there, with `TaskList` inside it. Each time `isCompact` flips, React unmounts the list and mounts a new one, and every checked task and the selection are lost.
+
+Do:
+
+```tsx
+<section className={isCompact ? 'compact' : undefined}>
+	<TaskList initialTasks={tasks} />
+</section>
+```
 
 #### What the Compiler Doesn't Do
 
@@ -3186,6 +3186,59 @@ These are the React tools and conventions for the practices in [Testing](#testin
 - Use a spy for a callback prop whose call *is* the behavior, like `onSelect`.
 - Register `@testing-library/jest-dom` in the test setup file, for readable matchers like `toHaveTextContent` and `toBeDisabled`.
 - Watch for state that outlives a test. In the example below, each test uses its own `listId` so the `getListItems` cache can't leak between them.
+
+Don't:
+
+```tsx
+// features/lists/DataList/useDataList.test.tsx
+
+import { render, renderHook } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+
+import { DataList } from './DataList'
+import { getListItems } from './getListItems'
+import { sortItems, useDataList } from './useDataList'
+
+vi.mock('./getListItems', () => ({
+	getListItems: vi.fn(() => Promise.resolve([])),
+}))
+
+describe('sortItems', () => {
+	it('works', () => {
+		const items = [
+			{ id: '1', label: 'b', pinned: false },
+			{ id: '2', label: 'a', pinned: false },
+		]
+
+		expect(sortItems(items, 'asc')[0]?.label).toBe('a')
+	})
+})
+
+describe('useDataList', () => {
+	it('calls getListItems with the list id', () => {
+		renderHook(() => useDataList('fruit'))
+
+		expect(getListItems).toHaveBeenCalledWith('fruit')
+	})
+})
+
+describe('DataList', () => {
+	it('matches the snapshot', () => {
+		const { container } = render(<DataList listId="fruit" />)
+
+		expect(container).toMatchSnapshot()
+	})
+})
+```
+
+Problems with this version:
+
+- `sortItems` was exported from `useDataList.ts` only so the test could import it.
+- It tests too low. `useDataList` and `getListItems` are internals of `DataList`, so inlining or renaming them breaks the tests even though users see no difference.
+- It mocks a module the project owns, so the real fetching, guarding and error handling never run.
+- It checks that a function was called, not what the user sees.
+- Test names like "works" and "calls getListItems" describe code, not behavior.
+- The snapshot fails on any markup change, so it gets updated without anyone reading it, and it doesn't say what was supposed to be true. Here it only captures the Suspense fallback anyway.
 
 Do:
 
@@ -3266,59 +3319,6 @@ describe('DataList', () => {
 	})
 })
 ```
-
-Don't:
-
-```tsx
-// features/lists/DataList/useDataList.test.tsx
-
-import { render, renderHook } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
-
-import { DataList } from './DataList'
-import { getListItems } from './getListItems'
-import { sortItems, useDataList } from './useDataList'
-
-vi.mock('./getListItems', () => ({
-	getListItems: vi.fn(() => Promise.resolve([])),
-}))
-
-describe('sortItems', () => {
-	it('works', () => {
-		const items = [
-			{ id: '1', label: 'b', pinned: false },
-			{ id: '2', label: 'a', pinned: false },
-		]
-
-		expect(sortItems(items, 'asc')[0]?.label).toBe('a')
-	})
-})
-
-describe('useDataList', () => {
-	it('calls getListItems with the list id', () => {
-		renderHook(() => useDataList('fruit'))
-
-		expect(getListItems).toHaveBeenCalledWith('fruit')
-	})
-})
-
-describe('DataList', () => {
-	it('matches the snapshot', () => {
-		const { container } = render(<DataList listId="fruit" />)
-
-		expect(container).toMatchSnapshot()
-	})
-})
-```
-
-Problems with this version:
-
-- `sortItems` was exported from `useDataList.ts` only so the test could import it.
-- It tests too low. `useDataList` and `getListItems` are internals of `DataList`, so inlining or renaming them breaks the tests even though users see no difference.
-- It mocks a module the project owns, so the real fetching, guarding and error handling never run.
-- It checks that a function was called, not what the user sees.
-- Test names like "works" and "calls getListItems" describe code, not behavior.
-- The snapshot fails on any markup change, so it gets updated without anyone reading it, and it doesn't say what was supposed to be true. Here it only captures the Suspense fallback anyway.
 
 ### Suggested Lint Rules for React
 

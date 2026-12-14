@@ -783,6 +783,13 @@ export const Parent: FC = () => {
 
 	return <Inner />
 }
+
+// Do: declare Inner once, at module scope
+const Inner: FC = () => { /* ... */ }
+
+export const Parent: FC = () => {
+	return <Inner />
+}
 ```
 
 S17b: 5 parent updates, 5 mounts. The compiler also refuses to compile `Parent` when `Inner` calls a hook.

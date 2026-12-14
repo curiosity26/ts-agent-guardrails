@@ -42,28 +42,6 @@ Exceptions:
 
 Exclude generated and tool-dictated files from the matching lint rules in the lint config, so the exceptions are explicit in one place rather than scattered as disable comments.
 
-Do:
-
-```ts
-// shared/formatTrackLength.ts
-
-const padTwoDigits = (value: number): string => {
-	return String(value).padStart(2, '0')
-}
-
-/**
- * Formats a track's length as minutes and seconds, like `3:07`.
- *
- * @param totalSeconds - Length in whole seconds. Must not be negative.
- */
-export const formatTrackLength = (totalSeconds: number): string => {
-	const minutes = Math.floor(totalSeconds / 60)
-	const seconds = totalSeconds % 60
-
-	return `${minutes}:${padTwoDigits(seconds)}`
-}
-```
-
 Don't:
 
 ```ts
@@ -94,6 +72,28 @@ Problems with this version:
 - Exports a helper alongside the function. If other files need `padTwoDigits`, it belongs in its own file.
 - Uses a default export, so every importing file can give the function a different name, and renaming it doesn't update them.
 
+Do:
+
+```ts
+// shared/formatTrackLength.ts
+
+const padTwoDigits = (value: number): string => {
+	return String(value).padStart(2, '0')
+}
+
+/**
+ * Formats a track's length as minutes and seconds, like `3:07`.
+ *
+ * @param totalSeconds - Length in whole seconds. Must not be negative.
+ */
+export const formatTrackLength = (totalSeconds: number): string => {
+	const minutes = Math.floor(totalSeconds / 60)
+	const seconds = totalSeconds % 60
+
+	return `${minutes}:${padTwoDigits(seconds)}`
+}
+```
+
 ### Imports
 
 - Group imports in this order, with a blank line between groups: packages, then `@/` project imports, then relative imports from the same folder.
@@ -102,19 +102,6 @@ Problems with this version:
 - Leave off file extensions: `'./toCsvRow'`, not `'./toCsvRow.ts'`. The exception is a project that runs its TypeScript files directly through Node's type stripping, where relative imports need the `.ts` extension. Then use the extension everywhere.
 - Import types with `import type`, or mark them inline with `type` when mixed with values.
 - Don't create import cycles, type-only imports included. `import type` is erased at runtime, so lint rules such as `import/no-cycle` skip it, but the two files are still tied together: neither can change without the other. A common cycle is a context file that imports its value type from the hook that imports the context. The context owns its value type and the hook imports it. When two files need one type, give it its own file, so neither imports the other for it. Check for cycles with a script that follows type imports too.
-
-Do:
-
-```ts
-// features/lists/exportList.ts
-
-import { type PathLike, writeFileSync } from 'node:fs'
-
-import type { ListItem } from '@/api/generated/ListItem'
-import { formatDate } from '@/shared/formatDate'
-
-import { toCsvRow } from './toCsvRow'
-```
 
 Don't:
 
@@ -133,6 +120,19 @@ Problems with this version:
 - A file in the same folder is imported with `@/`, while a file outside the folder is reached with `../`.
 - An import includes the file extension.
 - `PathLike` is a type, but it's imported as a value, which fails when `verbatimModuleSyntax` is enabled.
+
+Do:
+
+```ts
+// features/lists/exportList.ts
+
+import { type PathLike, writeFileSync } from 'node:fs'
+
+import type { ListItem } from '@/api/generated/ListItem'
+import { formatDate } from '@/shared/formatDate'
+
+import { toCsvRow } from './toCsvRow'
+```
 
 ### File Names
 

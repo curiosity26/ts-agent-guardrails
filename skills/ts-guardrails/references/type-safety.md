@@ -52,6 +52,21 @@ Options that describe where the code runs are the project's own choice, and this
 
 NEVER use `any`. It turns off type checking for the value and everything it touches. When a type is truly unknown, such as parsed JSON, an error in a `catch` block, or a third-party callback, use `unknown` and narrow it before use.
 
+Don't:
+
+```ts
+// shared/getErrorMessage.ts
+
+/** Turns anything that was thrown into a message that can be shown or logged. */
+export const getErrorMessage = (error: any): string => {
+	return error.message
+}
+```
+
+Problems with this version:
+
+- `error.message` compiles for any value, so a thrown string or `null` returns `undefined` or crashes at runtime.
+
 Do:
 
 ```ts
@@ -70,21 +85,6 @@ export const getErrorMessage = (error: unknown): string => {
 	return String(error)
 }
 ```
-
-Don't:
-
-```ts
-// shared/getErrorMessage.ts
-
-/** Turns anything that was thrown into a message that can be shown or logged. */
-export const getErrorMessage = (error: any): string => {
-	return error.message
-}
-```
-
-Problems with this version:
-
-- `error.message` compiles for any value, so a thrown string or `null` returns `undefined` or crashes at runtime.
 
 ## Type Guards and Narrowing
 
@@ -129,6 +129,30 @@ it('throws on a save state it does not know', () => {
 
 When a library's types are wrong, fix them at one place: wrap the call in a small typed function with a guard, or correct the types with a declaration file. Don't scatter assertions through the code that uses it.
 
+Don't:
+
+```ts
+// features/editor/getFirstTrackTitle.ts
+
+import type { Track } from './types'
+
+/**
+ * Returns the title of the first track that has one, for the editor's header.
+ *
+ * @returns The title, or "Untitled" when no track has a title.
+ */
+export const getFirstTrackTitle = (tracks: readonly Track[]): string => {
+	const titles = tracks.map((track) => track.title).filter(Boolean) as string[]
+
+	return titles[0]!
+}
+```
+
+Problems with this version:
+
+- `as string[]` claims the filter removed `null`, instead of letting a type guard prove it.
+- `titles[0]!` asserts the list isn't empty. An empty list returns `undefined` from a function typed to return `string`.
+
 Do:
 
 ```ts
@@ -170,30 +194,6 @@ When you supply a default, choose the operator by what counts as missing:
 
 Never use `||` for a number or a boolean.
 
-Don't:
-
-```ts
-// features/editor/getFirstTrackTitle.ts
-
-import type { Track } from './types'
-
-/**
- * Returns the title of the first track that has one, for the editor's header.
- *
- * @returns The title, or "Untitled" when no track has a title.
- */
-export const getFirstTrackTitle = (tracks: readonly Track[]): string => {
-	const titles = tracks.map((track) => track.title).filter(Boolean) as string[]
-
-	return titles[0]!
-}
-```
-
-Problems with this version:
-
-- `as string[]` claims the filter removed `null`, instead of letting a type guard prove it.
-- `titles[0]!` asserts the list isn't empty. An empty list returns `undefined` from a function typed to return `string`.
-
 ## Immutability
 
 Prefer immutable data wherever possible:
@@ -202,26 +202,6 @@ Prefer immutable data wherever possible:
 - Mark object properties `readonly` and arrays `readonly T[]`, in props, function parameters, and return types.
 - Use `as const` for fixed values like lookup tables and option lists.
 - Create new objects and arrays instead of changing existing ones: spread to update, and use the non-mutating array methods `toSorted`, `toReversed`, `toSpliced`, and `with` instead of `sort`, `reverse`, `splice`, and index assignment. Where the project's runtime doesn't have those methods, copy the array first: `[...items].sort()`.
-
-Do:
-
-```ts
-// features/settings/addTag.ts
-
-import type { Settings } from './types'
-
-/**
- * Adds a tag to the settings and keeps the tags sorted.
- *
- * @returns New settings. The settings passed in aren't changed.
- */
-export const addTag = (settings: Settings, tag: string): Settings => {
-	return {
-		...settings,
-		tags: [...settings.tags, tag].toSorted(),
-	}
-}
-```
 
 Don't:
 
@@ -244,9 +224,47 @@ Problems with this version:
 - Changes the caller's object in place, so any other code holding `settings` sees it change underneath it. Code that detects changes by comparing references, as React does, misses the update.
 - Only compiles because `Settings` doesn't mark `tags` as `readonly string[]`.
 
+Do:
+
+```ts
+// features/settings/addTag.ts
+
+import type { Settings } from './types'
+
+/**
+ * Adds a tag to the settings and keeps the tags sorted.
+ *
+ * @returns New settings. The settings passed in aren't changed.
+ */
+export const addTag = (settings: Settings, tag: string): Settings => {
+	return {
+		...settings,
+		tags: [...settings.tags, tag].toSorted(),
+	}
+}
+```
+
 ## Enums
 
 Don't use `enum`. Enums are one of the few TypeScript features that generate runtime code, so they don't work with `erasableSyntaxOnly` or type stripping. Numeric enums also accept numbers that aren't members, and string enums won't accept the matching string literal. Use an `as const` object and derive a union type from it instead. When no runtime object is needed, a plain union type is enough.
+
+Don't:
+
+```ts
+// features/lists/ListStatus.ts
+
+/** The states a list can be in. */
+export enum ListStatus {
+	Draft = 'draft',
+	Published = 'published',
+	Archived = 'archived',
+}
+```
+
+Problems with this version:
+
+- Generates a runtime object, so it fails under `erasableSyntaxOnly` and type stripping.
+- `setStatus('published')` is a type error, even though the value is identical.
 
 Do:
 
@@ -273,27 +291,28 @@ setStatus(ListStatus.Published)
 setStatus('published')
 ```
 
+## Discriminated Unions
+
+Model state that can be in one of several shapes as a union with a shared literal property, usually `status` or `type`. Each member carries only the data that exists in that state. Separate boolean flags and optional fields allow combinations that can't happen, like saving and failed at once.
+
 Don't:
 
 ```ts
-// features/lists/ListStatus.ts
+// features/editor/SaveState.ts
 
-/** The states a list can be in. */
-export enum ListStatus {
-	Draft = 'draft',
-	Published = 'published',
-	Archived = 'archived',
+/** Where a document is in the process of being saved. */
+export type SaveState = {
+	readonly isSaving: boolean
+	readonly isSaved: boolean
+	readonly savedAt?: Date
+	readonly error?: Error
 }
 ```
 
 Problems with this version:
 
-- Generates a runtime object, so it fails under `erasableSyntaxOnly` and type stripping.
-- `setStatus('published')` is a type error, even though the value is identical.
-
-## Discriminated Unions
-
-Model state that can be in one of several shapes as a union with a shared literal property, usually `status` or `type`. Each member carries only the data that exists in that state. Separate boolean flags and optional fields allow combinations that can't happen, like saving and failed at once.
+- Allows impossible states, like `isSaving` and `isSaved` both `true`, or an `error` alongside `isSaved`.
+- `savedAt` and `error` are optional everywhere, so every use needs a check even when the state guarantees the value.
 
 Do:
 
@@ -316,30 +335,41 @@ export type SaveState =
 	| { readonly status: 'failed'; readonly error: Error }
 ```
 
-Don't:
-
-```ts
-// features/editor/SaveState.ts
-
-/** Where a document is in the process of being saved. */
-export type SaveState = {
-	readonly isSaving: boolean
-	readonly isSaved: boolean
-	readonly savedAt?: Date
-	readonly error?: Error
-}
-```
-
-Problems with this version:
-
-- Allows impossible states, like `isSaving` and `isSaved` both `true`, or an `error` alongside `isSaved`.
-- `savedAt` and `error` are optional everywhere, so every use needs a check even when the state guarantees the value.
-
 ## Exhaustive Switch Statements
 
 Every `switch` on a union type handles every member, and ends with a `default` case that calls `assertNever`. Inside `default`, TypeScript has narrowed the value to `never` if every member was handled. If a member is missing, or one is added to the union later, the value is no longer `never` and the call becomes a compile error at that `switch`. If an unexpected value gets past the types at runtime, for example from an API response, `assertNever` throws instead of letting the `switch` fall through silently.
 
 In projects that lint with `typescript-eslint`, its `switch-exhaustiveness-check` rule reports the same missing cases, so the editor flags them before the compiler runs.
+
+Don't:
+
+```ts
+// features/editor/getSaveMessage.ts
+
+import type { SaveState } from './SaveState'
+
+/**
+ * Describes a save state in words, for the status line under the editor.
+ *
+ * @returns The message to show. Empty when there's nothing to report.
+ */
+export const getSaveMessage = (state: SaveState): string => {
+	switch (state.status) {
+		case 'saving':
+			return 'Saving…'
+		case 'saved':
+			return `Saved at ${state.savedAt.toLocaleTimeString()}`
+		case 'failed':
+			return `Couldn't save: ${state.error.message}`
+		default:
+			return ''
+	}
+}
+```
+
+Problems with this version:
+
+- The `default` case quietly handles `'idle'` and any member added in the future. A new state shows an empty message instead of causing a compile error.
 
 Do:
 
@@ -390,36 +420,6 @@ export const getSaveMessage = (state: SaveState): string => {
 
 If a `'retrying'` member is later added to `SaveState`, `assertNever(state)` fails to compile with `Argument of type '{ readonly status: "retrying" }' is not assignable to parameter of type 'never'`, pointing straight at the `switch` that needs a new case.
 
-Don't:
-
-```ts
-// features/editor/getSaveMessage.ts
-
-import type { SaveState } from './SaveState'
-
-/**
- * Describes a save state in words, for the status line under the editor.
- *
- * @returns The message to show. Empty when there's nothing to report.
- */
-export const getSaveMessage = (state: SaveState): string => {
-	switch (state.status) {
-		case 'saving':
-			return 'Saving…'
-		case 'saved':
-			return `Saved at ${state.savedAt.toLocaleTimeString()}`
-		case 'failed':
-			return `Couldn't save: ${state.error.message}`
-		default:
-			return ''
-	}
-}
-```
-
-Problems with this version:
-
-- The `default` case quietly handles `'idle'` and any member added in the future. A new state shows an empty message instead of causing a compile error.
-
 ## Types over Interfaces
 
 Use `type` for all type definitions. Types cover everything interfaces can do in this codebase, as well as unions and mapped types, which interfaces can't express. Interfaces also merge silently when two declarations share a name, which can change a type from far away.
@@ -440,6 +440,29 @@ A receiver says "I accept this", and a giver says "I return this". TypeScript co
 - Declare a receiver's type next to the code that needs it, even when it matches a giver's type today. The two types have different jobs, and they may diverge. A giver may return more than a receiver wants to take.
 - When a receiver forwards a value to a child, compose the child's need with what the receiver adds, using an intersection. A dependency on the child's type is real, because the value passes through.
 - Share concept types freely. Keep a concept type in its own file when more than one function or component uses it.
+
+Don't:
+
+```ts
+import type { UseDropdownResult } from './useDropdown'
+
+export type TriggerButtonProps = {
+  triggerProps: UseDropdownResult['triggerProps']
+}
+```
+
+Problems with this version:
+
+- `TriggerButton` and `useDropdown` now share one type. Reshape `triggerProps` in the hook and the error appears inside `TriggerButton`, far from the call that passes it.
+- Nothing records what `TriggerButton` needs from the hook. Reading its props says only "whatever the hook returns".
+- The receiver can't take less than the giver returns, or a value from anywhere else, without changing the hook's type.
+
+Exceptions:
+
+- A hook and the context it reads share a domain, so the hook may alias the context's type: `type UseThingResult = ThingContextValue`. The context owns the type and the hook returns it.
+- A large configuration value that the receiver defines and callers build elsewhere, such as an array of table column definitions, is a concept type, because callers need a name for it.
+- Tests use the types the code already defines. A test that fakes a giver, or captures a real one, types it as the giver. A wrapper component a test writes takes the receiver's type for what it passes on, and has its own props type.
+- A type from another library that names a concept beats one rebuilt from a hook's return: `TFunction` from i18next, not `ReturnType<typeof useTranslation>['t']`.
 
 Do:
 
@@ -465,29 +488,6 @@ export type TriggerButtonProps = {
 }
 ```
 
-Don't:
-
-```ts
-import type { UseDropdownResult } from './useDropdown'
-
-export type TriggerButtonProps = {
-  triggerProps: UseDropdownResult['triggerProps']
-}
-```
-
-Problems with this version:
-
-- `TriggerButton` and `useDropdown` now share one type. Reshape `triggerProps` in the hook and the error appears inside `TriggerButton`, far from the call that passes it.
-- Nothing records what `TriggerButton` needs from the hook. Reading its props says only "whatever the hook returns".
-- The receiver can't take less than the giver returns, or a value from anywhere else, without changing the hook's type.
-
-Exceptions:
-
-- A hook and the context it reads share a domain, so the hook may alias the context's type: `type UseThingResult = ThingContextValue`. The context owns the type and the hook returns it.
-- A large configuration value that the receiver defines and callers build elsewhere, such as an array of table column definitions, is a concept type, because callers need a name for it.
-- Tests use the types the code already defines. A test that fakes a giver, or captures a real one, types it as the giver. A wrapper component a test writes takes the receiver's type for what it passes on, and has its own props type.
-- A type from another library that names a concept beats one rebuilt from a hook's return: `TFunction` from i18next, not `ReturnType<typeof useTranslation>['t']`.
-
 ## Functions
 
 Arrow functions are the default, for components and everything else. Arrow functions support generics, so generics alone aren't a reason to switch. In `.tsx` files, write the type parameter as `<T,>` so it isn't read as JSX (see [Generic Components](react-components.md#generic-components)).
@@ -496,6 +496,27 @@ Use a traditional `function` declaration when an arrow function can't express th
 
 - **Overloads.** Overload signatures are declared as a list of `function` signatures above one implementation.
 - **Assertion functions.** A function returning `asserts value is T` must have an explicitly typed name to be called. A `function` declaration has one automatically, while an arrow function needs a separate type annotation on its variable.
+
+Don't:
+
+```ts
+// shared/formatDate.ts
+
+/**
+ * Formats a date for display, in the user's locale.
+ *
+ * @returns The formatted date, or `null` when there is no date.
+ */
+export const formatDate = (value: Date | null): string | null => {
+	return value === null ? null : value.toLocaleDateString()
+}
+
+const label = formatDate(new Date())!.toUpperCase()
+```
+
+Problems with this version:
+
+- Without overloads, passing a `Date` still returns `string | null`, so callers need a `!` or an extra check for a value that can't be `null`.
 
 Do:
 
@@ -533,24 +554,3 @@ export function assertIsListItem(value: unknown): asserts value is ListItem {
 	}
 }
 ```
-
-Don't:
-
-```ts
-// shared/formatDate.ts
-
-/**
- * Formats a date for display, in the user's locale.
- *
- * @returns The formatted date, or `null` when there is no date.
- */
-export const formatDate = (value: Date | null): string | null => {
-	return value === null ? null : value.toLocaleDateString()
-}
-
-const label = formatDate(new Date())!.toUpperCase()
-```
-
-Problems with this version:
-
-- Without overloads, passing a `Date` still returns `string | null`, so callers need a `!` or an extra check for a value that can't be `null`.
