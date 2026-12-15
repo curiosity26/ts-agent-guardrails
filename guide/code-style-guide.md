@@ -1386,6 +1386,7 @@ Documentation (see [Documentation](#documentation)):
 - `jsdoc/require-throws`: a function with a `throw` statement has a `@throws` tag. It only sees `throw` statements in the function's own body, so errors thrown by the functions it calls still need documenting by hand.
 - `jsdoc/no-types`: no types repeated in `@param` and `@returns`.
 - `jsdoc/informative-docs`: a description can't just restate the name.
+- `jsdoc/require-jsdoc` with a `contexts` selector for the properties of `Use<Domain>Result`, `<Thing>ContextValue` and `<Component>Props` types whose type is an object literal, or a function that isn't a handler or a setter (a key that doesn't start with `on` or `set`): a property that holds an object or does work has a docblock. Handlers and setters, and plain strings, numbers and booleans, can stay undocumented when the name says it all. Requiring a docblock on every property would only get restated names.
 - `tsdoc/syntax` from `eslint-plugin-tsdoc`: docblocks are valid TSDoc.
 - `@typescript-eslint/no-deprecated`: no use of anything marked `@deprecated`.
 
