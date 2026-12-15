@@ -454,7 +454,7 @@ A receiver says "I accept this", and a giver says "I return this". TypeScript co
 
 - Never use a giver type to type another function's parameter or a component's props. That covers a piece of it as much as the whole: `UseX['y']`, `ReturnType<typeof useX>`, `Pick<UseX, 'y'>`.
 - Declare a receiver's type next to the code that needs it, even when it matches a giver's type today. The two types have different jobs, and they may diverge. A giver may return more than a receiver wants to take.
-- When a receiver forwards a value to a child, compose the child's need with what the receiver adds, using an intersection. A dependency on the child's type is real, because the value passes through.
+- Never take a type from another component's props, whole or in part: `ChildProps['x']`, `Pick<ChildProps, 'x'>`, `Omit<ChildProps, 'x'>`, `ComponentProps<typeof Child>`, or `ChildProps & { ... }`. A child's props are the contract of one consumer. A parent that borrows them is coupled to that child, and a change to the child spreads into every component that borrowed. When a component forwards a value to a child, it declares the value's type itself, or uses a concept type for it. Props of a library's component (`ComponentProps<typeof TextInput>`) are that library's concept, and may be used.
 - Share concept types freely. Keep a concept type in its own file when more than one function or component uses it.
 
 Don't:
@@ -503,6 +503,55 @@ export type TriggerButtonProps = {
     onPress: (event?: PressEvent) => void
     accessibilityState: { expanded: boolean }
   }
+}
+```
+
+Don't:
+
+```ts
+// ❌ Don't
+// features/filters/FilterPicker.tsx (anti-pattern)
+
+import type { MenuProps } from '@/shared/Menu'
+
+export type FilterPickerProps = Pick<MenuProps, 'anchorStyle'> & {
+	renderTrigger: MenuProps['renderTrigger'] // ❌ borrows Menu's props; a change to Menu now breaks this picker
+}
+```
+
+Problems with this version:
+
+- `FilterPicker` is coupled to `Menu` only because it forwards two values. Rename `renderTrigger` on `Menu` and every picker that borrowed it changes with it.
+- Reading `FilterPickerProps` says "whatever `Menu` takes", not what the picker needs.
+- The same borrowing spreads. The next component to wrap `FilterPicker` borrows from it, and `Menu`'s props reach further each time.
+
+Do:
+
+```ts
+// ✅ Do
+// shared/MenuTriggerProps.ts: the concept, in its own file.
+
+import type { PressEvent } from './PressEvent'
+
+/** What a `Menu` hands the button that opens it, to spread on that button. */
+export type MenuTriggerProps = {
+	onPress: (event?: PressEvent) => void
+	accessibilityState: { expanded: boolean }
+}
+```
+
+```ts
+// ✅ Do
+// features/filters/FilterPicker.tsx: the receiver declares its own props.
+
+import type { StyleProp, ViewStyle } from 'react-native'
+import type { MenuTriggerProps } from '@/shared/MenuTriggerProps'
+
+export type FilterPickerProps = {
+	/** The view around the trigger, which the picker is placed from. */
+	readonly anchorStyle?: StyleProp<ViewStyle>
+	/** What the picker opens from. Spread `props` on it. */
+	readonly renderTrigger: (props: MenuTriggerProps, state: { isOpen: boolean }) => ReactNode
 }
 ```
 

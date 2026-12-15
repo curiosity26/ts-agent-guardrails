@@ -33,7 +33,16 @@ Write docblocks as `/** ... */` comments in [TSDoc](https://tsdoc.org) syntax, d
 
 **A property's docblock says** what the type can't: units, ranges, formats, what an empty or `null` value means, and which other properties it depends on. For a [discriminated union](type-safety.md#discriminated-unions), document each member with when that state occurs.
 
+**Say what a reader can't see, however little the code around you says.** Before you write a docblock, read the docblocks and code of what your type comes from and what uses it. That is where the facts are: where a value comes from, when it changes, what `null` means, what a caller must do. Then write those facts down. Never take the neighbours' docblocks as the standard to meet. They may be thin, and a thin docblock beside yours is a reason to say more, not a license to match it. A docblock is deep enough when someone who has never seen the code could use the thing correctly from it alone.
+
+**Document these, always, even when the name seems clear:**
+
+- A property whose type is an object, a function or another type. The name says what it is called, and the docblock says what it holds, who sets it, when it changes, and what the caller does with it.
+- A type you declare so it stands apart from another (a receiver's narrower view of a giver's result): say what it is for, which type it is built from, and why it is separate.
+- A property that carries a state, such as a phase, a status or an error: say which values occur when, and what clears them.
+
 **Keep docblocks worth reading:**
+
 
 - Don't restate the name. `/** Gets the user. */` above `getUser` adds nothing. If there's truly nothing to add for a property, leave it without one.
 - Don't repeat types. TypeScript already has them, and a copy in a comment goes stale. Write `@param fromIndex - Current position`, never `@param {number} fromIndex`.
@@ -131,5 +140,77 @@ export const moveTrack = (playlist: Playlist, fromIndex: number, toIndex: number
 		...playlist,
 		tracks: playlist.tracks.toSpliced(fromIndex, 1).toSpliced(toIndex, 0, track),
 	}
+}
+```
+
+Don't:
+
+```ts
+// ❌ Don't
+// features/inventory/PanelConnect.ts (anti-pattern)
+
+import type { ConnectPhase } from './ConnectPhase'
+
+// ❌ states the obvious about a type, and says nothing of where it comes from or where to use it
+/** The overlay. */
+export type PanelConnectOverlay = {
+	/** The phase. */
+	readonly phase: ConnectPhase
+	readonly error: string | null
+	readonly reasonCode: string | null
+}
+
+export type PanelConnect = {
+	overlay: PanelConnectOverlay // ❌ a property holding another type, with nothing to say what it holds or when
+}
+```
+
+Problems with this version:
+
+- Nothing says how `PanelConnectOverlay` relates to the hook's own result, so the next reader can't tell whether to use one or the other.
+- `phase` is a state, and the docblock doesn't say which values occur, when, or what clears them.
+- `error` and `reasonCode` are `null` for most phases, and nothing explains what `null` means or what a caller does with a reason code.
+- `overlay` holds another type, and its docblock is missing. The type's own docblock is not read at the point where the property is used.
+
+Do:
+
+```ts
+// ✅ Do
+// features/inventory/PanelConnect.ts
+
+import type { ConnectPhase } from './ConnectPhase'
+
+/**
+ * What the detail panel reads of the connection after the hand-off: the status the connect modal
+ * draws, and nothing it could act on. `useConnectAttempt` builds it from `useConnectingOverlay`'s
+ * result and keeps that hook's `begin` and `dismiss` to itself.
+ *
+ * Declared here, by the code that needs it, and not borrowed from `UseConnectingOverlayResult`, so a
+ * change to the hook's result fails where `useConnectAttempt` builds this. Don't use it to type the
+ * hook's own return.
+ */
+export type PanelConnectOverlay = {
+	/**
+	 * Where the connection is. `idle` means show nothing: it is the state before an attempt starts
+	 * and after it is dismissed. `connected` clears itself to `idle` after 1.5 seconds. `failed` and
+	 * `timeout` stay until the next attempt or a close.
+	 */
+	readonly phase: ConnectPhase
+	/** Message from the `failed` event, or `null` when it carried none and for every other phase. */
+	readonly error: string | null
+	/**
+	 * Machine code for a `failed` phase reached from a rule hold, such as `'ruleTimeout'`. `null`
+	 * for every other failure and phase. Map it to copy; never render it, since it isn't display text.
+	 */
+	readonly reasonCode: string | null
+}
+
+export type PanelConnect = {
+	/**
+	 * The connection's status after the hand-off, for the connect modal to draw. Read-only: it can't
+	 * start or clear the connection, which only the actions on this object do. Stays `idle` until a
+	 * hand-off succeeds, so a launch that never started shows through `launchFailed`, not here.
+	 */
+	overlay: PanelConnectOverlay
 }
 ```

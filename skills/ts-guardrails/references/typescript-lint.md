@@ -25,6 +25,7 @@ Type safety:
 - `@typescript-eslint/explicit-module-boundary-types`: explicit parameter and return types on exported functions (see [Let the Compiler Guide the Work](type-safety.md#let-the-compiler-guide-the-work)).
 - `prefer-const`: no `let` unless the variable is reassigned (see [Immutability](type-safety.md#immutability)).
 - `no-restricted-syntax` with the `TSEnumDeclaration` selector: no enums (see [Enums](type-safety.md#enums)).
+- `no-restricted-syntax` with selectors that match `TSIndexedAccessType` and `Pick`, `Omit`, `Partial`, `Required` or `Readonly` on a type named `Use<Domain>Result`, `<Thing>ContextValue` or `<Component>Props`: no borrowed giver or props types (see [Giver, Receiver and Concept Types](type-safety.md#giver-receiver-and-concept-types)). Skip the props of a library's components, and the concept types that have `Props` in their name. The `ReturnType`, `Parameters` and `ComponentProps` forms can't be told apart from a library's by syntax, so a project script that follows the imports checks them, and checks that no shared type is imported from a hook's file.
 - `@typescript-eslint/switch-exhaustiveness-check`: every case of a union is handled (see [Exhaustive Switch Statements](type-safety.md#exhaustive-switch-statements)).
 - `@typescript-eslint/consistent-type-definitions` set to `type`: no interfaces (see [Types over Interfaces](type-safety.md#types-over-interfaces)).
 
@@ -35,6 +36,7 @@ Documentation (see [Documentation](documentation.md#documentation)):
 - `jsdoc/require-throws`: a function with a `throw` statement has a `@throws` tag. It only sees `throw` statements in the function's own body, so errors thrown by the functions it calls still need documenting by hand.
 - `jsdoc/no-types`: no types repeated in `@param` and `@returns`.
 - `jsdoc/informative-docs`: a description can't just restate the name.
+- `jsdoc/require-jsdoc` with a `contexts` selector for the properties of `Use<Domain>Result`, `<Thing>ContextValue` and `<Component>Props` types whose type is an object literal, or a function that isn't a handler or a setter (a key that doesn't start with `on` or `set`): a property that holds an object or does work has a docblock. Handlers and setters, and plain strings, numbers and booleans, can stay undocumented when the name says it all. Requiring a docblock on every property would only get restated names.
 - `tsdoc/syntax` from `eslint-plugin-tsdoc`: docblocks are valid TSDoc.
 - `@typescript-eslint/no-deprecated`: no use of anything marked `@deprecated`.
 
