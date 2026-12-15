@@ -514,14 +514,14 @@ Don't:
 
 import type { MenuProps } from '@/shared/Menu'
 
-export type FilterPickerProps = Pick<MenuProps, 'anchorStyle'> & {
-	renderTrigger: MenuProps['renderTrigger'] // ❌ borrows Menu's props; a change to Menu now breaks this picker
+export type FilterPickerProps = {
+	placement: MenuProps['placement'] // ❌ borrows Menu's props; a change to Menu now breaks this picker
 }
 ```
 
 Problems with this version:
 
-- `FilterPicker` is coupled to `Menu` only because it forwards two values. Rename `renderTrigger` on `Menu` and every picker that borrowed it changes with it.
+- `FilterPicker` is coupled to `Menu` only because it forwards a value. Rename or retype `placement` on `Menu` and every component that borrowed it changes with it.
 - Reading `FilterPickerProps` says "whatever `Menu` takes", not what the picker needs.
 - The same borrowing spreads. The next component to wrap `FilterPicker` borrows from it, and `Menu`'s props reach further each time.
 
@@ -529,29 +529,21 @@ Do:
 
 ```ts
 // ✅ Do
-// shared/MenuTriggerProps.ts: the concept, in its own file.
+// shared/MenuPlacement.ts: the concept, in its own file.
 
-import type { PressEvent } from './PressEvent'
-
-/** What a `Menu` hands the button that opens it, to spread on that button. */
-export type MenuTriggerProps = {
-	onPress: (event?: PressEvent) => void
-	accessibilityState: { expanded: boolean }
-}
+/** Where a menu opens relative to its trigger. */
+export type MenuPlacement = 'bottom-start' | 'bottom-end' | 'right-end'
 ```
 
 ```ts
 // ✅ Do
 // features/filters/FilterPicker.tsx: the receiver declares its own props.
 
-import type { StyleProp, ViewStyle } from 'react-native'
-import type { MenuTriggerProps } from '@/shared/MenuTriggerProps'
+import type { MenuPlacement } from '@/shared/MenuPlacement'
 
 export type FilterPickerProps = {
-	/** The view around the trigger, which the picker is placed from. */
-	readonly anchorStyle?: StyleProp<ViewStyle>
-	/** What the picker opens from. Spread `props` on it. */
-	readonly renderTrigger: (props: MenuTriggerProps, state: { isOpen: boolean }) => ReactNode
+	/** Where the picker opens relative to its trigger. */
+	readonly placement: MenuPlacement
 }
 ```
 
