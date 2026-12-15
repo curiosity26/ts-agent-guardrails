@@ -36,7 +36,9 @@ Read `references/diagnostics.md` when an error's cause isn't obvious, and `refer
 
 - A type that says what a function or context **returns** (`Use<Domain>Result`, `<Thing>ContextValue`) belongs to that function. Never use it, or a piece of it (`UseX['y']`, `ReturnType<typeof useX>`, `Pick<UseX, ...>`), to type another function's parameter or a component's props.
 - Write a parameter or props type next to the code that needs it, even when it matches a return type today. Where the two meet, TypeScript checks that what is given satisfies what is needed, so a change on either side fails at that boundary and not deep inside the receiver. When it fails, fix what the caller passes before reworking the receiver.
+- Never borrow another component's props either: no `ChildProps['x']`, `Pick<ChildProps, ...>`, `Omit<ChildProps, ...>`, `ComponentProps<typeof Child>`. A component that forwards a value to a child declares the value's type itself, or uses a concept type for it. Props of a library's component are its own concept, and may be used.
 - A type that names a thing in the domain (`PressEvent`, `CACertificate`) is neither. Share it freely.
+- Keep a shared type in its own file, never in the hook's or component's file it came from.
 
 Details are in `references/type-safety.md`.
 
@@ -45,6 +47,7 @@ Details are in `references/type-safety.md`.
 - Every exported function and type has a `/** */` docblock in TSDoc syntax.
 - A function's docblock says what it does, what it's for, and when to use something else. Add `@throws` for every error it throws on purpose, and `@param` or `@returns` when the name and type don't tell the whole story.
 - A type's docblock says what it represents, where its values come from, and where not to use it. Document a property when its name and type leave something out: units, ranges, what `null` means.
+- Write to the depth of the code around you: read the docblocks of the hook or type yours comes from, and match them. A property that holds an object, a function or another type always gets one (what it holds, who sets it, when it changes), as does a state (which values occur when) and a type you declare to stand apart from another (what it's for, and why it's separate).
 - Don't restate names or repeat types. Update the docblock in the same change as the code.
 - Read the docblock of a function or type before you use it.
 

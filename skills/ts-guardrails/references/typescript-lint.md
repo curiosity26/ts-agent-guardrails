@@ -25,6 +25,7 @@ Type safety:
 - `@typescript-eslint/explicit-module-boundary-types`: explicit parameter and return types on exported functions (see [Let the Compiler Guide the Work](type-safety.md#let-the-compiler-guide-the-work)).
 - `prefer-const`: no `let` unless the variable is reassigned (see [Immutability](type-safety.md#immutability)).
 - `no-restricted-syntax` with the `TSEnumDeclaration` selector: no enums (see [Enums](type-safety.md#enums)).
+- `no-restricted-syntax` with selectors that match `TSIndexedAccessType` and `Pick`, `Omit`, `Partial`, `Required` or `Readonly` on a type named `Use<Domain>Result`, `<Thing>ContextValue` or `<Component>Props`: no borrowed giver or props types (see [Giver, Receiver and Concept Types](type-safety.md#giver-receiver-and-concept-types)). Skip the props of a library's components, and the concept types that have `Props` in their name. The `ReturnType`, `Parameters` and `ComponentProps` forms can't be told apart from a library's by syntax, so a project script that follows the imports checks them, and checks that no shared type is imported from a hook's file.
 - `@typescript-eslint/switch-exhaustiveness-check`: every case of a union is handled (see [Exhaustive Switch Statements](type-safety.md#exhaustive-switch-statements)).
 - `@typescript-eslint/consistent-type-definitions` set to `type`: no interfaces (see [Types over Interfaces](type-safety.md#types-over-interfaces)).
 

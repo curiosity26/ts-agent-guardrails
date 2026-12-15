@@ -719,7 +719,7 @@ A receiver says "I accept this", and a giver says "I return this". TypeScript co
 
 - Never use a giver type to type another function's parameter or a component's props. That covers a piece of it as much as the whole: `UseX['y']`, `ReturnType<typeof useX>`, `Pick<UseX, 'y'>`.
 - Declare a receiver's type next to the code that needs it, even when it matches a giver's type today. The two types have different jobs, and they may diverge. A giver may return more than a receiver wants to take.
-- When a receiver forwards a value to a child, compose the child's need with what the receiver adds, using an intersection. A dependency on the child's type is real, because the value passes through.
+- Never take a type from another component's props, whole or in part: `ChildProps['x']`, `Pick<ChildProps, 'x'>`, `Omit<ChildProps, 'x'>`, `ComponentProps<typeof Child>`, or `ChildProps & { ... }`. A child's props are the contract of one consumer. A parent that borrows them is coupled to that child, and a change to the child spreads into every component that borrowed. When a component forwards a value to a child, it declares the value's type itself, or uses a concept type for it. Props of a library's component (`ComponentProps<typeof TextInput>`) are that library's concept, and may be used.
 - Share concept types freely. Keep a concept type in its own file when more than one function or component uses it.
 
 Don't:
@@ -768,6 +768,55 @@ export type TriggerButtonProps = {
     onPress: (event?: PressEvent) => void
     accessibilityState: { expanded: boolean }
   }
+}
+```
+
+Don't:
+
+```ts
+// ❌ Don't
+// features/filters/FilterPicker.tsx (anti-pattern)
+
+import type { MenuProps } from '@/shared/Menu'
+
+export type FilterPickerProps = Pick<MenuProps, 'anchorStyle'> & {
+	renderTrigger: MenuProps['renderTrigger'] // ❌ borrows Menu's props; a change to Menu now breaks this picker
+}
+```
+
+Problems with this version:
+
+- `FilterPicker` is coupled to `Menu` only because it forwards two values. Rename `renderTrigger` on `Menu` and every picker that borrowed it changes with it.
+- Reading `FilterPickerProps` says "whatever `Menu` takes", not what the picker needs.
+- The same borrowing spreads. The next component to wrap `FilterPicker` borrows from it, and `Menu`'s props reach further each time.
+
+Do:
+
+```ts
+// ✅ Do
+// shared/MenuTriggerProps.ts: the concept, in its own file.
+
+import type { PressEvent } from './PressEvent'
+
+/** What a `Menu` hands the button that opens it, to spread on that button. */
+export type MenuTriggerProps = {
+	onPress: (event?: PressEvent) => void
+	accessibilityState: { expanded: boolean }
+}
+```
+
+```ts
+// ✅ Do
+// features/filters/FilterPicker.tsx: the receiver declares its own props.
+
+import type { StyleProp, ViewStyle } from 'react-native'
+import type { MenuTriggerProps } from '@/shared/MenuTriggerProps'
+
+export type FilterPickerProps = {
+	/** The view around the trigger, which the picker is placed from. */
+	readonly anchorStyle?: StyleProp<ViewStyle>
+	/** What the picker opens from. Spread `props` on it. */
+	readonly renderTrigger: (props: MenuTriggerProps, state: { isOpen: boolean }) => ReactNode
 }
 ```
 
@@ -872,7 +921,16 @@ Write docblocks as `/** ... */` comments in [TSDoc](https://tsdoc.org) syntax, d
 
 **A property's docblock says** what the type can't: units, ranges, formats, what an empty or `null` value means, and which other properties it depends on. For a [discriminated union](#discriminated-unions), document each member with when that state occurs.
 
+**Write to the depth of the code around you.** Before you write a docblock for a type, read the docblocks of its neighbours: the hook or component it comes from, the type next to it. Match their depth. A one-line description over a type whose neighbours say where values come from and when not to use it is a sign the new one is unfinished.
+
+**Document these, always, even when the name seems clear:**
+
+- A property whose type is an object, a function or another type. The name says what it is called, and the docblock says what it holds, who sets it, when it changes, and what the caller does with it.
+- A type you declare so it stands apart from another (a receiver's narrower view of a giver's result): say what it is for, which type it is built from, and why it is separate.
+- A property that carries a state, such as a phase, a status or an error: say which values occur when, and what clears them.
+
 **Keep docblocks worth reading:**
+
 
 - Don't restate the name. `/** Gets the user. */` above `getUser` adds nothing. If there's truly nothing to add for a property, leave it without one.
 - Don't repeat types. TypeScript already has them, and a copy in a comment goes stale. Write `@param fromIndex - Current position`, never `@param {number} fromIndex`.
@@ -970,6 +1028,78 @@ export const moveTrack = (playlist: Playlist, fromIndex: number, toIndex: number
 		...playlist,
 		tracks: playlist.tracks.toSpliced(fromIndex, 1).toSpliced(toIndex, 0, track),
 	}
+}
+```
+
+Don't:
+
+```ts
+// ❌ Don't
+// features/inventory/PanelConnect.ts (anti-pattern)
+
+import type { ConnectPhase } from './ConnectPhase'
+
+// ❌ states the obvious about a type, and says nothing of where it comes from or where to use it
+/** The overlay. */
+export type PanelConnectOverlay = {
+	/** The phase. */
+	readonly phase: ConnectPhase
+	readonly error: string | null
+	readonly reasonCode: string | null
+}
+
+export type PanelConnect = {
+	overlay: PanelConnectOverlay // ❌ a property holding another type, with nothing to say what it holds or when
+}
+```
+
+Problems with this version:
+
+- Nothing says how `PanelConnectOverlay` relates to the hook's own result, so the next reader can't tell whether to use one or the other.
+- `phase` is a state, and the docblock doesn't say which values occur, when, or what clears them.
+- `error` and `reasonCode` are `null` for most phases, and nothing explains what `null` means or what a caller does with a reason code.
+- `overlay` holds another type, and its docblock is missing. The type's own docblock is not read at the point where the property is used.
+
+Do:
+
+```ts
+// ✅ Do
+// features/inventory/PanelConnect.ts
+
+import type { ConnectPhase } from './ConnectPhase'
+
+/**
+ * What the detail panel reads of the connection after the hand-off: the status the connect modal
+ * draws, and nothing it could act on. `useConnectAttempt` builds it from `useConnectingOverlay`'s
+ * result and keeps that hook's `begin` and `dismiss` to itself.
+ *
+ * Declared here, by the code that needs it, and not borrowed from `UseConnectingOverlayResult`, so a
+ * change to the hook's result fails where `useConnectAttempt` builds this. Don't use it to type the
+ * hook's own return.
+ */
+export type PanelConnectOverlay = {
+	/**
+	 * Where the connection is. `idle` means show nothing: it is the state before an attempt starts
+	 * and after it is dismissed. `connected` clears itself to `idle` after 1.5 seconds. `failed` and
+	 * `timeout` stay until the next attempt or a close.
+	 */
+	readonly phase: ConnectPhase
+	/** Message from the `failed` event, or `null` when it carried none and for every other phase. */
+	readonly error: string | null
+	/**
+	 * Machine code for a `failed` phase reached from a rule hold, such as `'ruleTimeout'`. `null`
+	 * for every other failure and phase. Map it to copy; never render it, since it isn't display text.
+	 */
+	readonly reasonCode: string | null
+}
+
+export type PanelConnect = {
+	/**
+	 * The connection's status after the hand-off, for the connect modal to draw. Read-only: it can't
+	 * start or clear the connection, which only the actions on this object do. Stays `idle` until a
+	 * hand-off succeeds, so a launch that never started shows through `launchFailed`, not here.
+	 */
+	overlay: PanelConnectOverlay
 }
 ```
 
@@ -1245,6 +1375,7 @@ Type safety:
 - `@typescript-eslint/explicit-module-boundary-types`: explicit parameter and return types on exported functions (see [Let the Compiler Guide the Work](#let-the-compiler-guide-the-work)).
 - `prefer-const`: no `let` unless the variable is reassigned (see [Immutability](#immutability)).
 - `no-restricted-syntax` with the `TSEnumDeclaration` selector: no enums (see [Enums](#enums)).
+- `no-restricted-syntax` with selectors that match `TSIndexedAccessType` and `Pick`, `Omit`, `Partial`, `Required` or `Readonly` on a type named `Use<Domain>Result`, `<Thing>ContextValue` or `<Component>Props`: no borrowed giver or props types (see [Giver, Receiver and Concept Types](#giver-receiver-and-concept-types)). Skip the props of a library's components, and the concept types that have `Props` in their name. The `ReturnType`, `Parameters` and `ComponentProps` forms can't be told apart from a library's by syntax, so a project script that follows the imports checks them, and checks that no shared type is imported from a hook's file.
 - `@typescript-eslint/switch-exhaustiveness-check`: every case of a union is handled (see [Exhaustive Switch Statements](#exhaustive-switch-statements)).
 - `@typescript-eslint/consistent-type-definitions` set to `type`: no interfaces (see [Types over Interfaces](#types-over-interfaces)).
 
