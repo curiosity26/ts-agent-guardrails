@@ -411,6 +411,7 @@ How to compose:
 - **A component with several regions that callers arrange becomes a set of parts**: a root, and the pieces that go inside it. Each part is its own file with its own named export. Its name starts with the root's name, like `Panel`, `PanelHeader` and `PanelBody`. The parts live in a folder named after the root, and the folder's `index.ts` exports the ones callers use (see [Component Files](#component-files)).
 - **Never attach a part to its root, as in `Panel.Header`.** It puts several components behind one export, the bundler can't drop the parts a caller doesn't use, and a server component can't reach a part through a client component.
 - **The root holds the state the parts share, and provides it.** Parts read it with a `use<Root>` hook that throws outside the root, so a part in the wrong place fails with a clear message (see [State Placement](react-state-and-hooks.md#state-placement)). The root holds only what two or more parts need. State that one part draws stays in that part.
+- **Read a context only through its hook.** A component never calls `useContext` itself, not even for a context in its own folder. The `use<Thing>` hook owns the context, the error for a missing provider and what the reader gets. Write the hook if there isn't one.
 - **Export the hook.** A caller that needs a part the folder doesn't have can then write its own, without a change to the shared component.
 - **Never pass a function that returns elements for a component to call.** A `renderTrigger`, `renderHeader` or `renderItem` prop is a function the component calls to get content, and that skirts how React renders. The function runs inside the caller's component, not as a component of its own, so it can't hold state or call hooks, and it can't be replaced without changing the component that takes it. Pass the element. When the content needs data the component owns, pass a component (`ComponentType<Props>`) and render it as JSX, as `Item` does in [Generic Components](#generic-components). When the content needs state the root holds, the root provides it, and the part reads it with a hook (`use<Root>`), as above.
 - **Library APIs that take a render function are the one exception**, such as React Native's `FlatList` `renderItem`. Pass a stable function that returns a memoized component, and keep your own components free of the pattern.
@@ -761,7 +762,7 @@ import { MenuContext } from './MenuContext'
 
 /** What a parent passes to `Menu`. */
 export type MenuProps = {
-	/** A `MenuTrigger` and a `MenuContent`, side by side. */
+	/** A `MenuToggle` and a `MenuContent`, side by side. */
 	readonly children: ReactNode
 }
 
@@ -776,7 +777,7 @@ export const Menu: FC<MenuProps> = ({ children }) => {
 
 ```tsx
 // ✅ Do
-// components/useMenuTrigger.ts
+// components/useMenuToggle.ts
 
 import { useContext } from 'react'
 
@@ -788,11 +789,11 @@ import { type MenuContextValue, MenuContext } from './MenuContext'
  *
  * @throws When used outside a `Menu`.
  */
-export const useMenuTrigger = (): MenuContextValue => {
+export const useMenuToggle = (): MenuContextValue => {
 	const menu = useContext(MenuContext)
 
 	if (menu === null) {
-		throw new Error('useMenuTrigger must be used inside a Menu')
+		throw new Error('useMenuToggle must be used inside a Menu')
 	}
 
 	return menu
@@ -807,11 +808,11 @@ import type { FC } from 'react'
 
 import { Menu } from '@/components/Menu'
 import { MenuContent } from '@/components/MenuContent'
-import { useMenuTrigger } from '@/components/useMenuTrigger'
+import { useMenuToggle } from '@/components/useMenuToggle'
 
 /** The button that opens the actions menu. */
 const ActionsTrigger: FC = () => {
-	const { isOpen, toggle } = useMenuTrigger()
+	const { isOpen, toggle } = useMenuToggle()
 
 	return (
 		<button type="button" aria-expanded={isOpen} onClick={toggle}>
