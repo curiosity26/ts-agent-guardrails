@@ -33,7 +33,7 @@ Write docblocks as `/** ... */` comments in [TSDoc](https://tsdoc.org) syntax, d
 
 **A property's docblock says** what the type can't: units, ranges, formats, what an empty or `null` value means, and which other properties it depends on. For a [discriminated union](type-safety.md#discriminated-unions), document each member with when that state occurs.
 
-**Write to the depth of the code around you.** Before you write a docblock for a type, read the docblocks of its neighbours: the hook or component it comes from, the type next to it. Match their depth. A one-line description over a type whose neighbours say where values come from and when not to use it is a sign the new one is unfinished.
+**Say what a reader can't see, however little the code around you says.** Before you write a docblock, read the docblocks and code of what your type comes from and what uses it. That is where the facts are: where a value comes from, when it changes, what `null` means, what a caller must do. Then write those facts down. Never take the neighbours' docblocks as the standard to meet. They may be thin, and a thin docblock beside yours is a reason to say more, not a license to match it. A docblock is deep enough when someone who has never seen the code could use the thing correctly from it alone.
 
 **Document these, always, even when the name seems clear:**
 
