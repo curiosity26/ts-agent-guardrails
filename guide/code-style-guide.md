@@ -779,14 +779,14 @@ Don't:
 
 import type { MenuProps } from '@/shared/Menu'
 
-export type FilterPickerProps = Pick<MenuProps, 'anchorStyle'> & {
-	renderTrigger: MenuProps['renderTrigger'] // ❌ borrows Menu's props; a change to Menu now breaks this picker
+export type FilterPickerProps = {
+	placement: MenuProps['placement'] // ❌ borrows Menu's props; a change to Menu now breaks this picker
 }
 ```
 
 Problems with this version:
 
-- `FilterPicker` is coupled to `Menu` only because it forwards two values. Rename `renderTrigger` on `Menu` and every picker that borrowed it changes with it.
+- `FilterPicker` is coupled to `Menu` only because it forwards a value. Rename or retype `placement` on `Menu` and every component that borrowed it changes with it.
 - Reading `FilterPickerProps` says "whatever `Menu` takes", not what the picker needs.
 - The same borrowing spreads. The next component to wrap `FilterPicker` borrows from it, and `Menu`'s props reach further each time.
 
@@ -794,29 +794,21 @@ Do:
 
 ```ts
 // ✅ Do
-// shared/MenuTriggerProps.ts: the concept, in its own file.
+// shared/MenuPlacement.ts: the concept, in its own file.
 
-import type { PressEvent } from './PressEvent'
-
-/** What a `Menu` hands the button that opens it, to spread on that button. */
-export type MenuTriggerProps = {
-	onPress: (event?: PressEvent) => void
-	accessibilityState: { expanded: boolean }
-}
+/** Where a menu opens relative to its trigger. */
+export type MenuPlacement = 'bottom-start' | 'bottom-end' | 'right-end'
 ```
 
 ```ts
 // ✅ Do
 // features/filters/FilterPicker.tsx: the receiver declares its own props.
 
-import type { StyleProp, ViewStyle } from 'react-native'
-import type { MenuTriggerProps } from '@/shared/MenuTriggerProps'
+import type { MenuPlacement } from '@/shared/MenuPlacement'
 
 export type FilterPickerProps = {
-	/** The view around the trigger, which the picker is placed from. */
-	readonly anchorStyle?: StyleProp<ViewStyle>
-	/** What the picker opens from. Spread `props` on it. */
-	readonly renderTrigger: (props: MenuTriggerProps, state: { isOpen: boolean }) => ReactNode
+	/** Where the picker opens relative to its trigger. */
+	readonly placement: MenuPlacement
 }
 ```
 
@@ -1687,7 +1679,7 @@ Do:
 // ✅ Do
 // components/ItemList.tsx
 
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 
 /** What a parent passes to `ItemList`. */
 export type ItemListProps<T> = {
@@ -1695,8 +1687,14 @@ export type ItemListProps<T> = {
 	readonly items: readonly T[]
 	/** Returns a key that is unique and stable for an item. */
 	readonly getKey: (item: T) => string
-	/** Renders one item's content. */
-	readonly renderItem: (item: T) => ReactNode
+	/** Draws one item. `ItemList` renders it once per item as JSX, so it can hold its own state and hooks. */
+	readonly Item: ComponentType<ItemProps<T>>
+}
+
+/** What `ItemList` passes to each `Item`. */
+export type ItemProps<T> = {
+	/** The item to draw. */
+	readonly item: T
 }
 
 /**
@@ -1704,18 +1702,20 @@ export type ItemListProps<T> = {
  *
  * Use it when a list needs no behavior of its own. The caller decides how each item looks.
  */
-export const ItemList = <T,>({ items, getKey, renderItem }: ItemListProps<T>): ReactNode => {
+export const ItemList = <T,>({ items, getKey, Item }: ItemListProps<T>): ReactNode => {
 	return (
 		<ul>
 			{items.map((item) => (
-				<li key={getKey(item)}>{renderItem(item)}</li>
+				<li key={getKey(item)}>
+					<Item item={item} />
+				</li>
 			))}
 		</ul>
 	)
 }
 ```
 
-`renderItem` runs for every item each time `ItemList` renders. For a list of any size, have it return a row component wrapped in `memo()`, and pass a `renderItem` function that stays the same between renders (see [List Rows](#list-rows)).
+`Item` is rendered for every item each time `ItemList` renders. For a list of any size, pass a row component wrapped in `memo()`, and a component that stays the same between renders (see [List Rows](#list-rows)). A caller passes the component and never a function that returns elements.
 
 ### Decomposition
 
@@ -1821,8 +1821,12 @@ How to compose:
 - **A component with several regions that callers arrange becomes a set of parts**: a root, and the pieces that go inside it. Each part is its own file with its own named export. Its name starts with the root's name, like `Panel`, `PanelHeader` and `PanelBody`. The parts live in a folder named after the root, and the folder's `index.ts` exports the ones callers use (see [Component Files](#component-files)).
 - **Never attach a part to its root, as in `Panel.Header`.** It puts several components behind one export, the bundler can't drop the parts a caller doesn't use, and a server component can't reach a part through a client component.
 - **The root holds the state the parts share, and provides it.** Parts read it with a `use<Root>` hook that throws outside the root, so a part in the wrong place fails with a clear message (see [State Placement](#state-placement)). The root holds only what two or more parts need. State that one part draws stays in that part.
+- **Read a context only through its hook.** A component never calls `useContext` itself, not even for a context in its own folder. The `use<Thing>` hook owns the context, the error for a missing provider and what the reader gets. Write the hook if there isn't one.
 - **Export the hook.** A caller that needs a part the folder doesn't have can then write its own, without a change to the shared component.
-- **Pass a function only when the content needs data the component owns**, as `renderItem` does in [Generic Components](#generic-components). Otherwise pass an element.
+- **Never pass a function that returns elements for a component to call.** A `renderTrigger`, `renderHeader` or `renderItem` prop is a function the component calls to get content, and that skirts how React renders. The function runs inside the caller's component, not as a component of its own, so it can't hold state or call hooks, and it can't be replaced without changing the component that takes it. Pass the element. When the content needs data the component owns, pass a component (`ComponentType<Props>`) and render it as JSX, as `Item` does in [Generic Components](#generic-components). When the content needs state the root holds, the root provides it, and the part reads it with a hook (`use<Root>`), as above.
+- **A slot the root repeats is a child component.** A table's columns, a grid's card and a view's detail panel are children of the root, as in `<DataTable><DataTableColumn title="Name"><NameCell /></DataTableColumn></DataTable>`. The root reads each column's props for its layout, and draws the cell inside a context that holds the current row. The cell is an ordinary component that reads the row through a hook. Since the root can hold any item, the hook takes a type guard and throws outside a row or when the guard rejects the item. Pass what a cell needs beyond the row as props on the cell element (`<FieldCell field="name" />`), and memoize the elements, since the root keeps its rows as they were while the children are unchanged.
+- **Hand a part its state through the root's context, not a prop.** A `DropdownPanel` draws from the `DropdownRoot` around it through `useDropdownHandle`, so the owner doesn't pass the handle down to it. A parent that only forwards a prop to a part is a sign the root should provide it.
+- **Library APIs that take a render function are the one exception**, such as React Native's `FlatList` `renderItem`. Pass a stable function that returns a memoized component, and keep your own components free of the pattern.
 
 Composition doesn't reduce rendering on its own. A part that receives `children` doesn't re-render them when its own state changes, but the parts' shared context still follows [Contexts and Stores](#contexts-and-stores), and a caller that builds the parts from a value that changes re-renders all of them (see [Subscribe Where It's Drawn](#subscribe-where-its-drawn)).
 
@@ -2104,6 +2108,142 @@ export const ShippingPanel: FC<ShippingPanelProps> = ({ onClose }) => {
 ```
 
 The close button is the caller's own. `Panel` didn't have to change to allow it.
+
+Don't:
+
+```tsx
+// ❌ Don't
+// components/Menu.tsx (anti-pattern)
+
+import { type FC, type ReactNode, useState } from 'react'
+
+/** What a parent passes to `Menu`. */
+export type MenuProps = {
+	/** Draws the button that opens the menu. */
+	readonly renderTrigger: (props: { onClick: () => void }, state: { isOpen: boolean }) => ReactNode // ❌ a function `Menu` calls to get content
+	/** The menu's rows. */
+	readonly children: ReactNode
+}
+
+/** A button and the menu it opens. */
+export const Menu: FC<MenuProps> = ({ renderTrigger, children }) => {
+	const [isOpen, setIsOpen] = useState(false)
+
+	return (
+		<div>
+			{renderTrigger({ onClick: () => setIsOpen(!isOpen) }, { isOpen })}
+			{isOpen ? <ul>{children}</ul> : null}
+		</div>
+	)
+}
+```
+
+Problems with this version:
+
+- `renderTrigger` runs inside `Menu`'s render, so what it returns isn't a component. It has no state or hooks of its own, and `Menu` runs it again on every render.
+- The trigger is wired into a function that nothing outside it controls. To change how the trigger looks or works, you change the function the caller passes, and `isOpen` reaches the trigger only through that call.
+- Every caller has to know to spread `props` on the right element. Nothing checks that they did.
+
+Do:
+
+```tsx
+// ✅ Do
+// components/MenuContext.ts
+
+import { createContext } from 'react'
+
+/** What a `Menu`'s parts share: whether it is open, and how to toggle it. */
+export type MenuContextValue = {
+	/** Whether the rows are showing. */
+	readonly isOpen: boolean
+	/** Opens the menu when closed, closes it when open. */
+	readonly toggle: () => void
+}
+
+/** Provided by `Menu`; `null` outside one. */
+export const MenuContext = createContext<MenuContextValue | null>(null)
+```
+
+```tsx
+// ✅ Do
+// components/Menu.tsx
+
+import { type FC, type ReactNode, useMemo, useState } from 'react'
+
+import { MenuContext } from './MenuContext'
+
+/** What a parent passes to `Menu`. */
+export type MenuProps = {
+	/** A `MenuToggle` and a `MenuContent`, side by side. */
+	readonly children: ReactNode
+}
+
+/** Holds a menu's open state for its parts. It draws nothing itself. */
+export const Menu: FC<MenuProps> = ({ children }) => {
+	const [isOpen, setIsOpen] = useState(false)
+	const value = useMemo(() => ({ isOpen, toggle: () => setIsOpen((open) => !open) }), [isOpen])
+
+	return <MenuContext.Provider value={value}>{children}</MenuContext.Provider>
+}
+```
+
+```tsx
+// ✅ Do
+// components/useMenuToggle.ts
+
+import { useContext } from 'react'
+
+import { type MenuContextValue, MenuContext } from './MenuContext'
+
+/**
+ * For a menu's trigger: any component can call it, so the trigger can be swapped without
+ * touching `Menu`.
+ *
+ * @throws When used outside a `Menu`.
+ */
+export const useMenuToggle = (): MenuContextValue => {
+	const menu = useContext(MenuContext)
+
+	if (menu === null) {
+		throw new Error('useMenuToggle must be used inside a Menu')
+	}
+
+	return menu
+}
+```
+
+```tsx
+// ✅ Do
+// features/toolbar/ActionsMenu.tsx: the caller composes, and the trigger is its own component.
+
+import type { FC } from 'react'
+
+import { Menu } from '@/components/Menu'
+import { MenuContent } from '@/components/MenuContent'
+import { useMenuToggle } from '@/components/useMenuToggle'
+
+/** The button that opens the actions menu. */
+const ActionsTrigger: FC = () => {
+	const { isOpen, toggle } = useMenuToggle()
+
+	return (
+		<button type="button" aria-expanded={isOpen} onClick={toggle}>
+			Actions
+		</button>
+	)
+}
+
+/** The toolbar's actions menu. */
+export const ActionsMenu: FC = () => (
+	<Menu>
+		<ActionsTrigger />
+		<MenuContent>
+			<li>Rename</li>
+			<li>Delete</li>
+		</MenuContent>
+	</Menu>
+)
+```
 
 ### State Placement
 
@@ -3572,6 +3712,8 @@ Like the [lint rules for TypeScript](#suggested-lint-rules-for-typescript), thes
 - `react-refresh/only-export-components`: flags extra non-component exports in component files.
 - `eslint-plugin-react-hooks`, with its recommended config: the Rules of Hooks, and the checks the React Compiler relies on. Those include `react-hooks/purity` (reading the clock or a random number while rendering), `react-hooks/refs`, `react-hooks/set-state-in-effect`, `react-hooks/set-state-in-render`, `react-hooks/static-components` (a component declared inside another), `react-hooks/immutability` and `react-hooks/unsupported-syntax`. Never turn one off with a comment: the compiler then skips that whole component (see [What the Compiler Doesn't Do](#what-the-compiler-doesnt-do)).
 - `react/no-array-index-key`, `react/no-unstable-nested-components` and `react/display-name`: keys, components declared during render, and the name of a `memo()` component (see [List Rows](#list-rows) and [Tree Shape](#tree-shape)).
+- `no-restricted-syntax` with two selectors: `TSPropertySignature > TSTypeAnnotation > TSFunctionType > TSTypeAnnotation > TSTypeReference[typeName.name=/^(?:ReactNode|ReactElement)$/]`, a property that is a function returning elements, and `TSPropertySignature[key.name=/^render[A-Z]/][typeAnnotation.typeAnnotation.type='TSFunctionType']`, a function property named `render...`: no function that returns elements for a component to call (see [Composition](#composition)). Allow the callbacks of a library that requires them, such as `FlatList`'s `renderItem`.
+- `no-restricted-syntax` with the selector `CallExpression[callee.name='useContext']`, turned off for the `use*` hook files: a component reads a context through its hook.
 - `eslint-plugin-testing-library` and `eslint-plugin-jest-dom`: Testing Library queries and matchers used the recommended way (see [Testing React Components](#testing-react-components)).
 
 The React rules with no off-the-shelf lint rule are also published from [eslint-guardrails](https://github.com/curiosity26/eslint-guardrails), one plugin for each:

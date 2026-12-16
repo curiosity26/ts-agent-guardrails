@@ -8,6 +8,9 @@ These rules apply to every React or React Native change. Paths are relative to t
 - A child component used by one parent lives in that parent's folder.
 - A named region of JSX (a title bar, a toolbar, a footer) becomes a named component.
 - Each component calls the hooks whose results it uses. A parent doesn't call a hook only to pass its result down as props.
+- A slot a root repeats (a column, a card, a panel) is a child component. The root draws it inside a context that holds the current item, and the child reads the item through a hook that takes a type guard. Hand a part its state through the root's context, not a prop it forwards.
+- Read a context only through its `use<Thing>` hook, never `useContext` in a component. The hook owns the context and the error for a missing provider.
+- Never pass a function that returns elements for a component to call (`renderTrigger`, `renderHeader`). Pass the element. When the content needs data the receiver owns, pass a component and render it as JSX. When it needs state the root holds, the root provides it in a context, and the part reads it with a hook, so any part can be swapped. A library's render callback (`FlatList`'s `renderItem`) is the one exception.
 - A shared component takes its content as `children` or element props, not as flags and data. Past two props that show, hide or fill in a region, split it into parts the caller puts together: one file and one named export for each part, never `Root.Part`.
 
 Details are in `references/react-components.md`.
