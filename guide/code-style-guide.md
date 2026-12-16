@@ -1825,7 +1825,7 @@ How to compose:
 - **Export the hook.** A caller that needs a part the folder doesn't have can then write its own, without a change to the shared component.
 - **Never pass a function that returns elements for a component to call.** A `renderTrigger`, `renderHeader` or `renderItem` prop is a function the component calls to get content, and that skirts how React renders. The function runs inside the caller's component, not as a component of its own, so it can't hold state or call hooks, and it can't be replaced without changing the component that takes it. Pass the element. When the content needs data the component owns, pass a component (`ComponentType<Props>`) and render it as JSX, as `Item` does in [Generic Components](#generic-components). When the content needs state the root holds, the root provides it, and the part reads it with a hook (`use<Root>`), as above.
 - **A slot the root repeats is a child component.** A table's columns, a grid's card and a view's detail panel are children of the root, as in `<DataTable><DataTableColumn title="Name"><NameCell /></DataTableColumn></DataTable>`. The root reads each column's props for its layout, and draws the cell inside a context that holds the current row. The cell is an ordinary component that reads the row through a hook. Since the root can hold any item, the hook takes a type guard and throws outside a row or when the guard rejects the item. Pass what a cell needs beyond the row as props on the cell element (`<FieldCell field="name" />`), and memoize the elements, since the root keeps its rows as they were while the children are unchanged.
-- **Hand a part its state through the root's context, not a prop.** A `DropdownPanel` draws from the `DropdownRoot` around it through `useDropdownHandle`, so the owner doesn't pass the handle down to it. A parent that only forwards a prop to a part is a sign the root should provide it.
+- **Hand a part its state through the root's context, not a prop.** A `DropdownPanel` draws from the `Dropdown` around it through `useDropdownHandle`, so the owner doesn't pass the handle down to it. A parent that only forwards a prop to a part is a sign the root should provide it.
 - **Library APIs that take a render function are the one exception**, such as React Native's `FlatList` `renderItem`. Pass a stable function that returns a memoized component, and keep your own components free of the pattern.
 
 Composition doesn't reduce rendering on its own. A part that receives `children` doesn't re-render them when its own state changes, but the parts' shared context still follows [Contexts and Stores](#contexts-and-stores), and a caller that builds the parts from a value that changes re-renders all of them (see [Subscribe Where It's Drawn](#subscribe-where-its-drawn)).
@@ -2241,6 +2241,93 @@ export const ActionsMenu: FC = () => (
 			<li>Rename</li>
 			<li>Delete</li>
 		</MenuContent>
+	</Menu>
+)
+```
+
+#### Layers, Settings and Controlled State
+
+A family of components (a dropdown, a menu, a select) is easier to change when it is built in layers, where each layer uses only the one below it.
+
+1. **Plumbing.** A root that holds the state, the parts that read it (an anchor, positioned content with no look), and one settings component. It has no opinions: no look, no defaults a caller can't change.
+2. **Opinionated parts.** A `Menu` is the dropdown root with the menu's defaults, semantics and look put on top. It lets a caller narrow or bypass what it permits, and nothing else.
+3. **Roll-ups.** A finished component for a use that repeats, such as a `Select` or a launch menu, built from the parts below.
+
+Build upward and never reach down. There is one root for the domain: a `Menu` is the `Dropdown` with menu settings, not a second root that copies its logic.
+
+- **One settings component configures the plumbing.** `DropdownSettings` takes placement, width and scrolling, and a part reads them through a hook. Nest one inside another to change some: a setting left out is inherited, one given replaces it. A prop on a part beats the nearest setting, and a setting beats the part's default. A layer above wraps it and offers only what it permits, as `MenuSettings` does, which leaves out what a menu fixes. Don't give every setting its own child component, and don't pass a configuration object down as a prop.
+- **State crosses a boundary as a value and a change callback.** A root takes `open`, `defaultOpen` and `onOpenChange`, as an `<input>` takes `value`, `defaultValue` and `onChange`. Leave `open` out and the root holds its own state (uncontrolled); pass it and the owner holds it (controlled), and answers `onOpenChange` by changing `open`. Keep to one mode for a component's life. A controlled root only asks: it opens when the owner says so, and takes no slot or measurement before then. Build the mode on one hook that takes plain values, and that decides the mode at the first render.
+- **Support both modes through the plumbing and the opinionated parts.** A roll-up that forms opinions about its own state may be uncontrolled only, as a `Select` that closes itself on a choice. It still calls `onOpenChange`, and it is built on the controlled plumbing.
+- **Never pass a handle object as a prop.** A `dropdown={{ isOpen, open, close, anchorRef, ... }}` prop makes every part depend on one large type and makes the caller build it. A part reads what it needs through a hook (`useDropdownHandle`) from the root around it. When something outside needs to open or close a dropdown in reaction to something else (a layout shift, a timer), do it from an event callback, or from a small child inside the root that reads the hook. Don't set state in an effect for it.
+- **A trigger is a part that is the button.** `MenuTriggerButton` reads the handle, toggles on a press, tells assistive tech whether the menu is open and draws the button. A caller that needs a different look builds a trigger from the same hook. Don't spread a bundle of props (`triggerProps`) on a button the caller writes, and don't put a pressable inside another one: the inner one takes the press, and the outer one never sees it.
+- **A part's `style` merges over its default look.** Name only what differs, such as a smaller `borderRadius`. A prop that replaces the whole look hides the defaults (the border, the shadow, the colors) and makes every caller restate them. A second named style prop for an inner region (`itemsStyle`) is fine. When you change a prop from replacing to merging, compare what each caller drew before and after: a caller that relied on the replacement now draws the default underneath.
+- **A part that teleports its content provides again what the content needs.** Content drawn into a window layer doesn't see the context of the place it was mounted. The part that teleports it provides the dropdown's handle and settings again inside the layer, so a row in the panel reads them as it would anywhere else.
+
+```ts
+// ✅ Do
+// hooks/useControllableState.ts
+
+import { useCallback, useState } from 'react'
+
+/** What `useControllableState` takes. */
+export type ControllableStateOptions<T> = {
+	/** The owner's value (controlled), or `undefined` for state the hook holds (uncontrolled). Which one is fixed at the first render. */
+	readonly value: T | undefined
+	/** The starting value when uncontrolled. */
+	readonly defaultValue: T
+	/** Called with every value the hook is asked to set, in both modes. */
+	readonly onChange?: (next: T) => void
+}
+
+/**
+ * State that its owner holds (controlled) or the hook holds (uncontrolled). Build a component's
+ * `open`, `defaultOpen` and `onOpenChange` on it. The setter takes a plain value, so `T` can be
+ * anything; in controlled mode it does not change what the hook returns.
+ */
+export const useControllableState = <T,>({
+	value,
+	defaultValue,
+	onChange,
+}: ControllableStateOptions<T>): readonly [T, (next: T) => void] => {
+	const [inner, setInner] = useState<T>(defaultValue)
+	const [isControlled] = useState(() => value !== undefined)
+	const current = isControlled && value !== undefined ? value : inner
+	const set = useCallback(
+		(next: T) => {
+			if (!isControlled) setInner(next)
+			onChange?.(next)
+		},
+		[isControlled, onChange],
+	)
+
+	return [current, set]
+}
+```
+
+```tsx
+// ✅ Do
+// features/toolbar/ActionsMenu.tsx: the caller composes, and changes where the menu opens by nesting settings.
+
+import type { FC } from 'react'
+
+import { Menu } from '@/components/Menu'
+import { MenuContent } from '@/components/MenuContent'
+import { MenuSettings } from '@/components/MenuSettings'
+import { MenuToggle } from '@/components/MenuToggle'
+import { MenuTriggerButton } from '@/components/MenuTriggerButton'
+
+/** The toolbar's actions menu, opening to the right of its button. */
+export const ActionsMenu: FC = () => (
+	<Menu>
+		<MenuToggle>
+			<MenuTriggerButton text="Actions" chevron />
+		</MenuToggle>
+		<MenuSettings placement="right-end" width={240}>
+			<MenuContent>
+				<li>Rename</li>
+				<li>Delete</li>
+			</MenuContent>
+		</MenuSettings>
 	</Menu>
 )
 ```

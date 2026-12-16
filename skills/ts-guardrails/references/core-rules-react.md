@@ -12,6 +12,10 @@ These rules apply to every React or React Native change. Paths are relative to t
 - Read a context only through its `use<Thing>` hook, never `useContext` in a component. The hook owns the context and the error for a missing provider.
 - Never pass a function that returns elements for a component to call (`renderTrigger`, `renderHeader`). Pass the element. When the content needs data the receiver owns, pass a component and render it as JSX. When it needs state the root holds, the root provides it in a context, and the part reads it with a hook, so any part can be swapped. A library's render callback (`FlatList`'s `renderItem`) is the one exception.
 - A shared component takes its content as `children` or element props, not as flags and data. Past two props that show, hide or fill in a region, split it into parts the caller puts together: one file and one named export for each part, never `Root.Part`.
+- Build a family of components in layers, each using only the one below: plumbing (a root, its parts, one settings component), then opinionated parts (a `Menu` is the dropdown root with menu settings, not a second root), then roll-ups. Configure with one settings component that nests, where a part's prop beats a setting and a setting beats a default.
+- A state a caller may own crosses a boundary as `open`, `defaultOpen` and `onOpenChange`, supported in both modes. Never pass a handle object as a prop; a part reads it through a hook from the root.
+- A trigger is a part that is the button, reading its handle through a hook. Don't spread a bundle of props on a button, and don't nest a pressable inside a pressable.
+- A part's `style` merges over its default look, so a caller names only what differs.
 
 Details are in `references/react-components.md`.
 
